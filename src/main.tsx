@@ -34,6 +34,7 @@ const pages: Record<string, [string, I.LucideIcon, string]> = {
   home: ["Panel general", I.LayoutDashboard, "General"],
   member: ["Miembros", I.Users, "General"],
   plan: ["Membresías", I.CreditCard, "General"],
+  promo: ["Promociones", I.BadgePercent, "General"],
   access: ["Control de acceso", I.ScanLine, "General"],
   shift: ["Caja", I.Wallet, "Operaciones"],
   sale: ["Ventas", I.ShoppingBag, "Operaciones"],
@@ -52,7 +53,9 @@ const pages: Record<string, [string, I.LucideIcon, string]> = {
 const labels: Row = {
   name: "Nombre",
   doc: "Documento",
-  code: "Código QR o RFID",
+  code: "Código",
+  discount_kind: "Tipo de descuento",
+  discount_value: "Valor del descuento",
   phone: "Teléfono",
   email: "Correo",
   emergency: "Contacto de emergencia",
@@ -112,6 +115,7 @@ const labels: Row = {
   subscription: "Membresía",
   count: "Entradas",
   value: "Ingresos",
+  max: "Usos máximos (0 sin límite)",
   total: "Total",
   occupancy: "Reservas",
 };
@@ -123,9 +127,10 @@ const forms: Record<string, [string, string]> = {
     "name doc phone? email? code? trainer? emergency? notes? photo? file?",
   ],
   plan: ["Nuevo plan", "name price days limit benefits?"],
+  promo: ["Nueva promoción", "name code kind value max expires?"],
   subscribe: [
     "Asignar o renovar membresía",
-    "member plan discount paid method",
+    "member plan promo? discount paid method",
   ],
   pay: ["Registrar abono", "amount method"],
   cancel: ["Cancelar membresía", "reason"],
@@ -149,6 +154,7 @@ const opts: Row = {
   role: ["Quiosco", "Recepción", "Entrenador", "Administrador"],
   method: ["Efectivo", "Tarjeta", "Transferencia"],
   state: ["Operativa", "En mantenimiento", "Fuera de servicio"],
+  kind: ["Porcentaje", "Fijo"],
 };
 const money = (x: number) => "$" + x.toLocaleString("es-CO");
 const sum = (a: Row[], k = "amount") => a.reduce((x, b) => x + (b[k] || 0), 0);
@@ -667,7 +673,7 @@ function App() {
       run(op, v);
     }
     const numbers =
-      "price days limit discount paid amount opening actual cost min qty kg capacity member plan trainer product machine class".split(
+      "price days limit discount paid amount opening actual cost min qty kg capacity member plan trainer product machine class value max".split(
         " ",
       );
     return (
@@ -978,6 +984,7 @@ function App() {
     home: "member",
     member: desk ? "member" : "",
     plan: "subscribe",
+    promo: "promo",
     shift: shift ? "movement" : "open",
     sale: "sale",
     product: "stock",
@@ -992,6 +999,7 @@ function App() {
   const action = actions[page];
   const secondary: Row = {
     plan: admin ? "plan" : "",
+    promo: admin ? "promo" : "",
     shift: shift ? "close" : "",
     product: admin ? "product" : "",
     machine: "service",
@@ -1069,6 +1077,8 @@ function App() {
             )}
           </>
         );
+      case "promo":
+        return table(list("promo"), "name code discount_kind discount_value max uses expires", edit);
       case "access":
         return (
           <>

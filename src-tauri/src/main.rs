@@ -239,7 +239,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 changes.push(("settings", entry));
                 title = "Configuración actualizada".into()
             }
-            "member" | "trainer" | "plan" | "product" | "machine" | "class"
+            "member" | "trainer" | "plan" | "product" | "machine" | "class" | "promo"
                 if admin || (desk && op == "member") || (sport && op == "class") =>
             {
                 need(&v, "name")?;
@@ -265,6 +265,38 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                         num(&v, "days", 1, 3650)?;
                         num(&v, "limit", 0, 100000)?;
                         "price days limit benefits"
+                    }
+                    "promo" => {
+                        let code = need(&v, "code")?.to_ascii_uppercase();
+                        if rows(&r, "promo")
+                            .any(|x| n(x, "id") != id && s(x, "code").eq_ignore_ascii_case(&code))
+                        {
+                            return Err("El código promocional ya existe".into());
+                        }
+                        let kind = need(&v, "kind")?;
+                        if !["Porcentaje", "Fijo"].contains(&kind) {
+                            return Err("Tipo de promoción inválido".into());
+                        }
+                        let value = num(
+                            &v,
+                            "value",
+                            1,
+                            if kind == "Porcentaje" {
+                                100
+                            } else {
+                                1000000000
+                            },
+                        )?;
+                        if let Some(expires) = v["expires"].as_str() {
+                            if !expires.is_empty() {
+                                day(expires)?;
+                            }
+                        }
+                        entry["code"] = code.into();
+                        entry["discount_kind"] = kind.into();
+                        entry["discount_value"] = value.into();
+                        entry["uses"] = entry["uses"].as_i64().unwrap_or(0).into();
+                        "code expires max"
                     }
                     "trainer" => "phone hours specialty",
                     "machine" => "location acquired cost state next",
@@ -292,6 +324,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                         "machine" => "Equipo",
                         "plan" => "Plan",
                         "product" => "Producto",
+                        "promo" => "Promoción",
                         _ => "Clase",
                     }
                 );
@@ -314,9 +347,34 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                     }
                 }
                 let end = start + Days::new((n(p, "days") - 1) as u64);
-                let price = n(p, "price") - num(&v, "discount", 0, n(p, "price"))?;
+                let mut discount = num(&v, "discount", 0, n(p, "price"))?;
+                let mut promo: Option<V> = None;
+                if !s(&v, "promo").is_empty() {
+                    let code = s(&v, "promo");
+                    let mut found = rows(&r, "promo")
+                        .find(|x| s(x, "code").eq_ignore_ascii_case(code))
+                        .cloned()
+                        .ok_or("Código promocional no encontrado")?;
+                    if (!s(&found, "expires").is_empty() && s(&found, "expires") < t.as_str())
+                        || (n(&found, "max") > 0 && n(&found, "uses") >= n(&found, "max"))
+                    {
+                        return Err("La promoción ya no está disponible".into());
+                    }
+                    let promo_discount = if s(&found, "discount_kind") == "Porcentaje" {
+                        n(p, "price") * n(&found, "discount_value") / 100
+                    } else {
+                        n(&found, "discount_value")
+                    };
+                    discount = (discount + promo_discount).min(n(p, "price"));
+                    found["uses"] = (n(&found, "uses") + 1).into();
+                    promo = Some(found);
+                }
+                let price = n(p, "price") - discount;
                 let paid = num(&v, "paid", 0, price)?;
-                changes.push(("sub",json!({"member":mid,"name":p["name"],"plan":p["id"],"price":price,"discount":v["discount"],"paid":paid,"limit":p["limit"],"used":0,"start":start.to_string(),"end":end.to_string()})));
+                changes.push(("sub",json!({"member":mid,"name":p["name"],"plan":p["id"],"price":price,"discount":discount,"promo":s(&v,"promo"),"paid":paid,"limit":p["limit"],"used":0,"start":start.to_string(),"end":end.to_string()})));
+                if let Some(found) = promo {
+                    changes.push(("promo", found));
+                }
                 if paid > 0 {
                     changes.push(("payment", payment(paid, "Membresías", s(p, "name"))?))
                 }
@@ -783,5 +841,48 @@ mod tests {
             .run("progress", json!({"member":m,"kg":50}))
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn promotions_apply_once_and_respect_limits() {
+        let mut g = Gym::open(None).await.unwrap();
+        g.run(
+            "setup",
+            json!({"name":"Admin","password":"credentials","gym":"Gym","capacity":20}),
+        )
+        .await
+        .unwrap();
+        let plan = g
+            .run(
+                "plan",
+                json!({"name":"Mensual","days":30,"price":100000,"limit":0}),
+            )
+            .await
+            .unwrap()["target"]
+            .clone();
+        let promo = g.run("promo", json!({"name":"Bienvenida","code":"WELCOME","kind":"Porcentaje","value":25,"max":1})).await.unwrap()["target"].clone();
+        g.run("member", json!({"name":"Ana","doc":"A1"}))
+            .await
+            .unwrap();
+        let member = g
+            .run("member", json!({"name":"Luis","doc":"L1"}))
+            .await
+            .unwrap()["target"]
+            .clone();
+        g.run("open", json!({"opening":0})).await.unwrap();
+        let sub = g.run("subscribe", json!({"member":member,"plan":plan,"promo":"welcome","discount":0,"paid":75000,"method":"Efectivo"})).await.unwrap();
+        let saved = sub["data"]["sub"].as_array().unwrap().first().unwrap();
+        assert_eq!(saved["price"], 75000);
+        assert_eq!(
+            sub["data"]["promo"].as_array().unwrap().first().unwrap()["uses"],
+            1
+        );
+        let ana = g
+            .run("member", json!({"name":"Sara","doc":"S1"}))
+            .await
+            .unwrap()["target"]
+            .clone();
+        assert!(g.run("subscribe", json!({"member":ana,"plan":plan,"promo":"WELCOME","discount":0,"paid":75000,"method":"Efectivo"})).await.is_err());
+        let _ = promo;
     }
 }
