@@ -1,0 +1,711 @@
+import { useState, type FormEventHandler } from "react";
+import { ArrowRight, Info, AlertTriangle, Check } from "lucide-react";
+type Row = Record<string, any>;
+type Guide = { steps: [string, string, string][]; action: string };
+const guides: Record<string, Guide> = {
+  member: {
+    steps: [
+      [
+        "name",
+        "Identificación",
+        "El documento identifica al miembro en recepción.",
+      ],
+      ["phone", "Contacto", "Añade sus datos y un contacto de emergencia."],
+      ["code", "Perfil y acceso", "Puedes completar el perfil más adelante."],
+    ],
+    action: "Registrar miembro",
+  },
+  plan: {
+    steps: [
+      ["name", "Nombre y tarifa", "Precio total del plan en pesos."],
+      ["days", "Vigencia y visitas", "Usa 0 para visitas ilimitadas."],
+      [
+        "family_limit",
+        "Cobertura",
+        "Incluye al titular en el número de personas.",
+      ],
+    ],
+    action: "Crear plan",
+  },
+  promo: {
+    steps: [
+      ["name", "Campaña", "Comparte el código con los miembros."],
+      ["kind", "Descuento", "Elige un porcentaje o un monto en pesos."],
+      ["max", "Vigencia y usos", "Sin fecha, el código no caduca."],
+    ],
+    action: "Crear promoción",
+  },
+  subscribe: {
+    steps: [
+      [
+        "member",
+        "Selecciona el miembro",
+        "Identifica al titular por nombre y documento.",
+      ],
+      [
+        "plan",
+        "Elige el plan",
+        "La renovación empieza al terminar el plan actual.",
+      ],
+      ["paid", "Confirma el cobro", "Puedes registrar el total o un abono."],
+    ],
+    action: "Confirmar membresía",
+  },
+  open: {
+    steps: [
+      [
+        "opening",
+        "Fondo de apertura",
+        "Cuenta el efectivo disponible antes del primer cobro. Este monto no se suma a las ventas.",
+      ],
+    ],
+    action: "Abrir turno",
+  },
+  close: {
+    steps: [
+      [
+        "actual",
+        "Arqueo de caja",
+        "Cuenta el efectivo físico, incluido el fondo inicial. Excluye pagos con tarjeta y transferencias.",
+      ],
+    ],
+    action: "Confirmar cierre",
+  },
+  pay: {
+    steps: [
+      [
+        "amount",
+        "Abono a la membresía",
+        "El pago se descontará del saldo pendiente del titular.",
+      ],
+    ],
+    action: "Registrar abono",
+  },
+  cancel: {
+    steps: [
+      [
+        "reason",
+        "Fin de la membresía",
+        "Se cancelará el plan de todos sus integrantes. Los pagos se conservan y no se genera un reembolso.",
+      ],
+    ],
+    action: "Confirmar cancelación",
+  },
+  movement: {
+    steps: [
+      ["type", "Movimiento de caja", "Elige si entra o sale dinero."],
+      [
+        "amount",
+        "Importe y medio",
+        "Escribe el valor en positivo en ambos casos.",
+      ],
+    ],
+    action: "Registrar movimiento",
+  },
+  sale: {
+    steps: [
+      ["product", "Producto y cantidad", "Verifica las unidades disponibles."],
+      ["method", "Datos del cobro", "Puedes asociar la venta a un miembro."],
+    ],
+    action: "Registrar venta",
+  },
+  product: {
+    steps: [
+      ["name", "Producto y precio", "Define el precio de venta por unidad."],
+      [
+        "cost",
+        "Costo y reposición",
+        "Recibirás una alerta al llegar al mínimo.",
+      ],
+      [
+        "supplier",
+        "Proveedor y lote",
+        "Registra la fecha si el producto caduca.",
+      ],
+    ],
+    action: "Crear producto",
+  },
+  stock: {
+    steps: [
+      [
+        "product",
+        "Producto y movimiento",
+        "Una entrada suma unidades y una salida las resta.",
+      ],
+      ["qty", "Cantidad y motivo", "Explica el ajuste para el historial."],
+    ],
+    action: "Aplicar ajuste",
+  },
+  trainer: {
+    steps: [
+      [
+        "name",
+        "Datos del entrenador",
+        "Identifica al profesional y su contacto.",
+      ],
+      [
+        "hours",
+        "Disponibilidad",
+        "Indica los turnos y las disciplinas que imparte.",
+      ],
+    ],
+    action: "Registrar entrenador",
+  },
+  routine: {
+    steps: [
+      [
+        "member",
+        "Miembro y rutina",
+        "Elige a quién se asigna este entrenamiento.",
+      ],
+      [
+        "details",
+        "Ejercicios",
+        "Escribe una línea por ejercicio con series y repeticiones.",
+      ],
+    ],
+    action: "Asignar rutina",
+  },
+  progress: {
+    steps: [
+      [
+        "member",
+        "Medición de hoy",
+        "La medición se añade al historial. Solo usuarios con permiso de progreso físico podrán verla.",
+      ],
+    ],
+    action: "Guardar medición",
+  },
+  class: {
+    steps: [
+      ["name", "Clase y responsable", "Elige la actividad y quién la dirige."],
+      [
+        "date",
+        "Horario y cupos",
+        "Define cuándo empieza y cuántas personas pueden asistir.",
+      ],
+    ],
+    action: "Programar clase",
+  },
+  reserve: {
+    steps: [
+      [
+        "class",
+        "Clase y asistente",
+        "Selecciona la sesión y el miembro para comprobar los cupos y su reserva actual.",
+      ],
+    ],
+    action: "Reservar cupo",
+  },
+  machine: {
+    steps: [
+      ["name", "Equipo y ubicación", "Usa un nombre que distinga cada unidad."],
+      ["acquired", "Compra", "Registra la fecha y el costo de adquisición."],
+      [
+        "state",
+        "Mantenimiento",
+        "Indica el estado actual y la próxima revisión.",
+      ],
+    ],
+    action: "Registrar equipo",
+  },
+  service: {
+    steps: [
+      [
+        "machine",
+        "Equipo y estado",
+        "Indica cómo queda la máquina tras la intervención.",
+      ],
+      [
+        "cost",
+        "Trabajo realizado",
+        "Registra el costo, el detalle y la próxima revisión.",
+      ],
+    ],
+    action: "Guardar mantenimiento",
+  },
+  settings: {
+    steps: [
+      [
+        "capacity",
+        "Aforo de PowerGym",
+        "Cuando se alcance el máximo, recepción y quiosco bloquearán nuevas entradas hasta que alguien salga.",
+      ],
+    ],
+    action: "Guardar aforo",
+  },
+  user: {
+    steps: [
+      [
+        "name",
+        "Datos de acceso",
+        "Crea una cuenta individual para identificar sus acciones.",
+      ],
+      ["role", "Rol y permisos", "Revisa qué podrá consultar esta persona."],
+    ],
+    action: "Crear usuario",
+  },
+};
+const roleHelp: Row = {
+  Administrador: "Administra el gimnasio, las finanzas y las cuentas.",
+  Recepción: "Gestiona miembros, accesos, caja, ventas, inventario y reservas.",
+  Entrenador: "Consulta miembros y gestiona rutinas, clases y reservas.",
+  Quiosco: "Solo permite registrar entradas y salidas.",
+};
+const hints: Row = {
+  code: "Código del lector",
+  emergency: "Nombre y teléfono",
+  hours: "Lunes a viernes, 6 a 14 h",
+  specialty: "Fuerza, movilidad…",
+  routine: "Press de banca · 4 series de 10\nRemo · 3 series de 12",
+  reason: "Describe el motivo",
+  family_members: "Documentos separados por comas",
+  password: "Mínimo 10 caracteres",
+  promo: "Escribe el código",
+  service: "Revisión, reparación o cambio de piezas",
+  progress: "Observaciones de la sesión",
+};
+const names: Row = {
+  member: {
+    code: "Código QR o RFID",
+    name: "Nombre completo",
+    photo: "Foto · máx. 1,5 MB",
+    file: "PDF · máx. 1,5 MB",
+  },
+  promo: {
+    code: "Código promocional",
+    kind: "Tipo de descuento",
+    max: "Usos máximos (0 sin límite)",
+  },
+  plan: {
+    name: "Nombre del plan",
+    family_limit: "Personas (1 individual, hasta 12)",
+    limit: "Visitas máximas",
+  },
+  subscribe: {
+    family_members: "Documentos de familiares",
+    discount: "Descuento adicional ($)",
+    paid: "Pago de hoy ($)",
+  },
+  movement: { name: "Concepto" },
+  routine: {
+    name: "Nombre o día",
+    details: "Ejercicios, series y repeticiones",
+  },
+  product: { price: "Precio de venta ($)", cost: "Costo unitario ($)" },
+  user: { name: "Usuario" },
+  class: { capacity: "Cupos disponibles" },
+  settings: { capacity: "Máximo de personas dentro" },
+};
+const money = (value: number) => "$" + value.toLocaleString("es-CO");
+export function GuidedForm({
+  op,
+  base,
+  fields,
+  labels,
+  options,
+  numbers,
+  list,
+  shift,
+  today,
+  busy,
+  error,
+  submit,
+  close,
+  clear,
+}: {
+  op: string;
+  base: Row;
+  fields: string;
+  labels: Row;
+  options: Row;
+  numbers: string[];
+  list: (k: string) => Row[];
+  shift?: Row;
+  today: string;
+  busy: boolean;
+  error: string;
+  submit: FormEventHandler<HTMLFormElement>;
+  close: () => void;
+  clear: () => void;
+}) {
+  const guide = guides[op],
+    edit = base.kind === op;
+  const [values, setValues] = useState<Row>(() => ({
+    qty: 1,
+    limit: 0,
+    family_limit: 1,
+    min: 0,
+    cost: 0,
+    max: 0,
+    paid: 0,
+    discount: 0,
+    ...base,
+    ...(op === "plan" ? { family_limit: base.family_limit ?? 1 } : {}),
+    ...(op === "promo"
+      ? { kind: base.discount_kind || "", value: base.discount_value ?? "" }
+      : {}),
+  }));
+  const picked = (key: string) =>
+    list(key).find((x) => x.id === Number(values[key]));
+  const plan = picked("plan"),
+    product = picked("product"),
+    session = picked("class"),
+    member = picked("member");
+  const family = plan?.family_limit > 1;
+  const summary: [string, string][] = [];
+  let fullPayment = 0,
+    warning = "",
+    note = "",
+    action = edit ? "Guardar cambios" : guide.action,
+    danger = op === "cancel";
+  const add = (key: string, val: string) => summary.push([key, val]);
+  const qty = Number(values.qty),
+    amount = Number(values.amount || 0);
+  const cashRequired =
+    ["movement", "sale", "pay"].includes(op) ||
+    (op === "subscribe" && Number(values.paid) > 0);
+  if (op === "subscribe") {
+    note = shift
+      ? "Puedes abonar el saldo después desde el perfil del titular."
+      : "Caja cerrada. Para dejar el total pendiente, registra un pago de $0.";
+    if (plan) {
+      const code = String(values.promo || "")
+        .trim()
+        .toUpperCase();
+      const promo = list("promo").find(
+        (p) => p.code.trim().toUpperCase() === code,
+      );
+      if (
+        code &&
+        (!promo ||
+          (promo.expires && promo.expires < today) ||
+          (promo.max > 0 && promo.uses >= promo.max))
+      )
+        warning = "Código inválido, vencido o agotado.";
+      const saving =
+        promo && !warning
+          ? promo.discount_kind === "Porcentaje"
+            ? Math.floor((plan.price * promo.discount_value) / 100)
+            : promo.discount_value
+          : 0;
+      const total = Math.max(0, plan.price - saving - Number(values.discount));
+      fullPayment = total;
+      add(plan.name, money(plan.price));
+      add("Total con descuentos", money(total));
+      add("Saldo pendiente", money(Math.max(0, total - values.paid)));
+      if (values.paid > total)
+        warning = "El pago supera el total de la membresía.";
+      if (family)
+        note =
+          "Incluye al titular y hasta " +
+          (plan.family_limit - 1) +
+          " familiares registrados. El límite de visitas es compartido. " +
+          note;
+    } else add("Resumen del plan", "Elige un plan");
+  }
+  if (op === "sale" && product) {
+    add("Disponibles", String(product.qty));
+    add("Precio unitario", money(product.price));
+    add("Total a cobrar", money(product.price * qty));
+    if (qty > product.qty)
+      warning = "No hay suficientes unidades para esta venta.";
+    if (product.expires && product.expires < today)
+      warning = "El producto está vencido.";
+  }
+  if (op === "stock" && product) {
+    const after = product.qty + (values.type === "Salida" ? -qty : qty);
+    add("Existencias actuales", String(product.qty));
+    add("Después del ajuste", values.type ? String(after) : "—");
+    if (values.type && after < 0)
+      warning = "La salida supera las existencias disponibles.";
+  }
+  if (op === "product" && !edit)
+    note =
+      "Después de guardar, usa Ajustar existencias para ingresar las primeras unidades.";
+  if (op === "close" && shift) {
+    const cash = list("payment")
+      .filter((p) => p.shift === shift.id && p.method === "Efectivo")
+      .reduce((a, p) => a + p.amount, 0);
+    const expected = shift.opening + cash;
+    add("Fondo inicial", money(shift.opening));
+    add("Efectivo esperado", money(expected));
+    add("Diferencia", values.actual ? money(values.actual - expected) : "—");
+  }
+  if (op === "pay" || op === "cancel") {
+    fullPayment = base.price - base.paid;
+    add("Titular", member?.name);
+    add("Plan", base.name);
+    add(
+      op === "pay" ? "Saldo tras el abono" : "Saldo actual",
+      money(Math.max(0, base.price - base.paid - amount)),
+    );
+    if (amount > base.price - base.paid)
+      warning = "El abono supera el saldo pendiente.";
+  }
+  if (op === "reserve" && session) {
+    const booked = list("reserve").filter(
+      (r) => r.class === session.id && !r.cancelled,
+    );
+    danger = booked.some((r) => r.member === member?.id);
+    add(
+      "Cupos libres",
+      String(session.capacity - booked.length) + " de " + session.capacity,
+    );
+    add(
+      "Reserva",
+      !member ? "Elige un miembro" : danger ? "Ya registrada" : "Sin reserva",
+    );
+    if (danger) {
+      action = "Cancelar reserva";
+      note = "Este miembro ya tiene un cupo. Si confirmas, quedará libre.";
+    } else if (booked.length >= session.capacity)
+      warning =
+        "Clase llena. Puedes seleccionar a un asistente para cancelar su reserva.";
+  }
+  if (op === "user") note = roleHelp[values.role] || "";
+  if (cashRequired && !shift)
+    warning = "Abre un turno en Caja antes de registrar un cobro o movimiento.";
+  const single = guide.steps.length === 1;
+  return (
+    <form
+      className="flow"
+      onSubmit={(e) => {
+        if (warning) e.preventDefault();
+        else submit(e);
+      }}
+    >
+      {single ? (
+        <div className={"modal-note " + (danger ? "caution" : "")}>
+          <Info />
+          {guide.steps[0][2]}
+        </div>
+      ) : (
+        <div
+          className="guided-intro"
+          style={{
+            gridTemplateColumns: "repeat(" + guide.steps.length + ", 1fr)",
+          }}
+        >
+          {guide.steps.map(([key, title, help], i) => (
+            <div className="guided-step" key={key}>
+              <b>{i + 1}</b>
+              <span>
+                <strong>{title}</strong>
+                <small>{help}</small>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="fields">
+        {fields.split(" ").map((field) => {
+          const k = field.replace("?", ""),
+            optional = field.endsWith("?");
+          if (
+            (k === "family_members" && !family) ||
+            (op === "subscribe" && k === "method" && !Number(values.paid)) ||
+            (k === "physical" && values.role === "Quiosco")
+          )
+            return null;
+          const related = [
+            "member",
+            "plan",
+            "trainer",
+            "class",
+            "machine",
+            "product",
+          ].includes(k);
+          const choices = related
+            ? list(k)
+            : k === "type"
+              ? op === "stock"
+                ? ["Entrada", "Salida"]
+                : ["Ingreso", "Egreso"]
+              : options[k];
+          const type =
+            k === "physical"
+              ? "checkbox"
+              : ["file", "photo"].includes(k)
+                ? "file"
+                : numbers.includes(k)
+                  ? "number"
+                  : ["expires", "acquired", "next"].includes(k)
+                    ? "date"
+                    : k === "date"
+                      ? "datetime-local"
+                      : ["email", "password"].includes(k)
+                        ? k
+                        : "text";
+          const caption =
+            k === "value"
+              ? values.kind === "Porcentaje"
+                ? "Descuento (%)"
+                : "Descuento ($)"
+              : names[op]?.[k] || labels[k];
+          const props = {
+            name: k,
+            required: !optional,
+            value:
+              type === "file" || type === "checkbox"
+                ? undefined
+                : (values[k] ?? ""),
+            onChange: (
+              e: React.ChangeEvent<
+                HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+              >,
+            ) => {
+              clear();
+              setValues({ ...values, [k]: e.currentTarget.value });
+            },
+          };
+          const wide =
+            (["details", "physical", "family_members", "reason"].includes(k) &&
+              op !== "stock") ||
+            fields.split(" ").length === 1 ||
+            (op === "user" && k === "role");
+          return (
+            <label
+              key={k}
+              className={
+                (wide ? "span-all " : "") +
+                (type === "checkbox" ? "permission" : "")
+              }
+            >
+              <span>
+                {caption}
+                {optional && type !== "checkbox" && <small>Opcional</small>}
+              </span>
+              {(op === "subscribe" && k === "paid") ||
+              (op === "pay" && k === "amount") ? (
+                <div className="pay-input">
+                  <input
+                    {...props}
+                    type="number"
+                    min={op === "pay" ? 1 : 0}
+                    step="1"
+                  />
+                  <button
+                    type="button"
+                    disabled={
+                      !shift ||
+                      !fullPayment ||
+                      Number(values[k]) === fullPayment
+                    }
+                    onClick={() => {
+                      clear();
+                      setValues({ ...values, [k]: String(fullPayment) });
+                    }}
+                  >
+                    Pago total
+                  </button>
+                </div>
+              ) : choices ? (
+                <select {...props}>
+                  <option value="">
+                    {related && !choices.length
+                      ? "Sin registros disponibles"
+                      : "Seleccionar"}
+                  </option>
+                  {choices.map((a: any) => (
+                    <option key={a.id || a} value={a.id || a}>
+                      {a.name || a}
+                      {k === "product" || k === "plan"
+                        ? " · " + money(a.price)
+                        : k === "member" && a.doc
+                          ? " · " + a.doc
+                          : k === "class"
+                            ? " · " + a.date.replace("T", " ")
+                            : ""}
+                    </option>
+                  ))}
+                </select>
+              ) : ["details", "notes", "benefits"].includes(k) ||
+                op === "cancel" ? (
+                <textarea
+                  {...props}
+                  rows={op === "routine" ? 4 : 2}
+                  placeholder={k === "details" ? hints[op] : hints[k]}
+                />
+              ) : (
+                <input
+                  {...props}
+                  type={type}
+                  min={
+                    type === "number"
+                      ? [
+                          "days",
+                          "family_limit",
+                          "qty",
+                          "amount",
+                          "capacity",
+                          "value",
+                        ].includes(k)
+                        ? 1
+                        : 0
+                      : undefined
+                  }
+                  max={
+                    k === "family_limit"
+                      ? 12
+                      : k === "value" && values.kind === "Porcentaje"
+                        ? 100
+                        : k === "discount"
+                          ? plan?.price
+                          : undefined
+                  }
+                  step={k === "kg" ? 0.1 : undefined}
+                  minLength={k === "password" ? 10 : undefined}
+                  placeholder={
+                    k === "code" && op === "promo" ? "Código único" : hints[k]
+                  }
+                  accept={
+                    k === "photo"
+                      ? "image/png,image/jpeg,image/webp"
+                      : k === "file"
+                        ? "application/pdf"
+                        : undefined
+                  }
+                />
+              )}
+            </label>
+          );
+        })}
+      </div>
+      {note && (
+        <div className="modal-note">
+          <Info />
+          {note}
+        </div>
+      )}
+      {!!summary.length && (
+        <div className="selection-summary" aria-live="polite">
+          {summary.map(([title, value]) => (
+            <div key={title}>
+              <small>{title}</small>
+              <strong>{value}</strong>
+            </div>
+          ))}
+        </div>
+      )}
+      {(error || warning) && (
+        <p role="alert" className="error">
+          {error || warning}
+        </p>
+      )}
+      <div className="actions">
+        <button type="button" className="btn" onClick={close}>
+          {danger ? "Volver" : "Cancelar"}
+        </button>
+        <button
+          type="submit"
+          className={"btn primary " + (danger ? "danger" : "")}
+          disabled={busy || !!warning}
+        >
+          {busy ? "Guardando…" : action}
+          {danger ? <AlertTriangle /> : edit ? <Check /> : <ArrowRight />}
+        </button>
+      </div>
+    </form>
+  );
+}

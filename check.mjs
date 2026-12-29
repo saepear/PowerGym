@@ -8,7 +8,10 @@ page.on("pageerror", console.error);
 page.setDefaultTimeout(5500);
 const shot = async (name) => {
   await page.waitForTimeout(400);
-  await page.screenshot({ path: name + ".png" });
+  if (process.env.POWERGYM_SHOTS)
+    await page.screenshot({
+      path: process.env.POWERGYM_SHOTS + "/" + name + ".png",
+    });
 };
 const click = (name) =>
   page.getByRole("button", { name, exact: true }).first().click();
@@ -24,10 +27,9 @@ async function submit(data) {
 try {
   await page.goto("http://localhost:5173", { timeout: 30000 });
   await page.waitForSelector("form,aside", { timeout: 30000 });
-  if (await page.locator("[name=gym]").count()) {
+  if (await page.locator("[name=capacity]").count()) {
     await shot("start");
     await submit({
-      gym: "Club local",
       capacity: "90",
       name: "Admin",
       password: "onlytesting",
@@ -43,9 +45,23 @@ try {
   await submit({ name: "Plan prueba", days: "30", price: "500" });
   await click("Miembros");
   await click("Nuevo miembro");
+  await shot("member");
   await submit({ name: "Miembro prueba", doc: "111" });
   await click("Asignar o renovar");
-  await submit({ plan: 1, paid: "500", method: 1 });
+  await page.locator("[name=plan]").selectOption({ index: 1 });
+  await shot("subscribe");
+  await click("Pago total");
+  if ((await page.locator("[name=paid]").inputValue()) !== "500")
+    throw Error("Pago total incorrecto");
+  await submit({ paid: "300", method: 1 });
+  await page.waitForSelector(".receipt");
+  await page.keyboard.press("Escape");
+  await click("Ver perfil");
+  await click("Abonar");
+  await click("Pago total");
+  if ((await page.locator("[name=amount]").inputValue()) !== "200")
+    throw Error("Saldo incorrecto");
+  await submit({ method: 1 });
   await page.waitForSelector(".receipt");
   await page.keyboard.press("Escape");
   await click("Control de acceso");
@@ -68,15 +84,66 @@ try {
   await submit({ product: 1, type: 1, qty: "5", reason: "Compra" });
   await click("Ventas");
   await click("Nueva venta");
+  await page.locator("[name=product]").selectOption({ index: 1 });
+  await page.locator("[name=qty]").fill("2");
+  await page.waitForSelector("text=$4.000");
+  await shot("sale");
   await submit({ product: 1, qty: "2", method: 1 });
   await page.waitForSelector(".receipt");
   await page.keyboard.press("Escape");
   await click("Caja");
   await click("Cerrar caja");
+  await page.locator("[name=actual]").fill("4600");
+  await shot("close");
   await submit({ actual: "4600" });
   await page.waitForSelector("text=Caja cerrada");
   await click("Reportes");
   await page.waitForSelector("text=Asistencia mensual");
+  await click("Cambiar tema");
+  for (const [section, action, fields] of [
+    [
+      "Promociones",
+      "Nueva promoción",
+      { name: "Ahorro", code: "TEST", kind: 1, value: "10" },
+    ],
+    ["Entrenadores", "Nuevo entrenador", { name: "Entrenador prueba" }],
+    [
+      "Rutinas",
+      "Asignar rutina",
+      { member: 1, name: "Lunes", details: "Remo 3 x 10" },
+    ],
+    ["Progreso físico", "Registrar medición", { member: 1, kg: "75.5" }],
+    ["Equipamiento", "Nuevo equipo", { name: "Bicicleta", state: 1 }],
+    [
+      "Equipamiento",
+      "Registrar mantenimiento",
+      { machine: 1, state: 2, details: "Revisión" },
+    ],
+    [
+      "Clases",
+      "Nueva clase",
+      {
+        name: "Funcional",
+        trainer: 1,
+        date: "2030-02-01T10:00",
+        capacity: "2",
+      },
+    ],
+    ["Clases", "Gestionar reserva", { class: 1, member: 1 }],
+    ["Configuración", "Editar establecimiento", { capacity: "100" }],
+  ]) {
+    await click(section);
+    await click(action);
+    await submit(fields);
+    await page.waitForSelector(".flow", { state: "detached" });
+  }
+  await click("Clases");
+  await click("Gestionar reserva");
+  for (const k of ["class", "member"])
+    await page.locator("[name=" + k + "]").selectOption({ index: 1 });
+  await page.getByRole("button", { name: "Cancelar reserva" }).waitFor();
+  await shot("reserve");
+  await page.keyboard.press("Escape");
   await click("Usuarios y roles");
   await click("Nuevo usuario");
   await submit({ name: "Terminal", password: "sample-only", role: 1 });

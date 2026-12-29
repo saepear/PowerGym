@@ -609,8 +609,142 @@ input::file-selector-button {
 .modal.big {
   width: min(840px, 92%);
 }
-.modal > .row:first-child {
+.modal.guided-modal {
+  width: min(746px, 94%);
+  padding: 0;
+  max-height: 92vh;
+}
+.guided-modal:has(.flow:not(:has(.guided-intro))) {
+  width: min(548px, 94%);
+}
+.guided-modal > .row:first-child {
+  padding: 21px 25px;
+  border-bottom: 1px solid var(--line);
+  margin: 0;
+}
+.guided-modal h2 {
+  font-size: 19px;
+}
+.flow {
+  padding: 20px 25px 0;
+}
+.flow .guided-intro {
+  margin: 0 0 20px;
+}
+.flow .guided-step strong {
+  font-size: 13px;
+}
+.flow .guided-step small {
+  font-size: 12px;
+  line-height: 1.45;
+}
+.flow .guided-step > b {
+  background: #9dfa45;
+}
+.flow .fields {
+  gap: 15px 18px;
+}
+.flow .fields label {
+  min-width: 0;
+}
+.flow label > span {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.flow label small {
+  font-size: 11px;
+  font-weight: 430;
+}
+.flow .span-all {
+  grid-column: 1/-1;
+}
+.flow .fields .permission {
+  align-items: center;
+  justify-content: flex-end;
+  flex-direction: row-reverse;
+  gap: 10px;
+}
+.flow .permission input {
+  width: 17px;
+  height: 17px;
+}
+.flow textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+.flow input:focus,
+.flow select:focus,
+.flow textarea:focus {
+  outline: 2px solid var(--green);
+  outline-offset: 1px;
+}
+.flow .fields + .modal-note {
+  margin: 16px 0 0;
+}
+.flow .modal-note {
+  font-size: 13px;
+}
+.flow .selection-summary {
+  gap: 15px;
+  background: var(--tint);
+  border-color: color-mix(in srgb, var(--green) 24%, var(--line));
+}
+.flow .selection-summary > div:last-child {
+  text-align: right;
+  color: var(--green);
+}
+.flow .selection-summary strong {
+  font-size: 17px;
+}
+.flow .actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--panel);
+  padding: 17px 25px;
+  border-top: 1px solid var(--line);
+  margin: 22px -25px 0;
+  z-index: 1;
+}
+.flow .danger {
+  background: #ff8580;
+  border-color: #ff8580;
+  color: #240808;
+}
+.flow .danger:hover {
+  background: #ffa19c;
+}
+.flow .caution svg {
+  color: #ff8580;
+}
+@media (max-width: 650px) {
+  .flow .guided-intro,
+  .flow .fields {
+    grid-template-columns: 1fr !important;
+  }
+}
+.modal:not(.guided-modal) > .row:first-child {
   margin-bottom: 22px;
+}
+.pay-input {
+  position: relative;
+  display: flex;
+}
+.pay-input input {
+  width: 100%;
+  padding-right: 96px;
+}
+.pay-input button {
+  position: absolute;
+  right: 8px;
+  top: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--green);
+  background: var(--tint);
+  font-size: 12px;
 }
 .modal[data-state="closed"] {
   animation: appear 0.15s reverse;

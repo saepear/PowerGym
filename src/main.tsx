@@ -1,3 +1,4 @@
+import { GuidedForm } from "./GuidedForm";
 import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke, isTauri } from "@tauri-apps/api/core";
@@ -126,7 +127,7 @@ const forms: Record<string, [string, string]> = {
   login: ["Iniciar sesión", "name password"],
   member: [
     "Nuevo miembro",
-    "name doc phone? email? code? trainer? emergency? notes? photo? file?",
+    "name doc phone? email? emergency? trainer? code? notes? photo? file?",
   ],
   plan: ["Nuevo plan", "name price days limit family_limit benefits?"],
   promo: ["Nueva promoción", "name code kind value max expires?"],
@@ -451,7 +452,6 @@ function App() {
     [reduce, R] = useState(localStorage.reduce === "1"),
     [period, P] = useState("Hoy"),
     [exit, X] = useState(false),
-    [subscriptionPlan, setSubscriptionPlan] = useState(""),
     [key, K] = useState(""),
     [query, Q] = useState(""),
     [receipt, H] = useState<Row>({});
@@ -612,7 +612,6 @@ function App() {
   useEffect(() => {
     Q("");
     E("");
-    if (modal !== "subscribe") setSubscriptionPlan("");
     if (page === "access" && !modal) scan.current?.focus();
   }, [modal, page]);
   useEffect(() => {
@@ -646,8 +645,7 @@ function App() {
     </button>
   );
   function form(op: string) {
-    const edit = item.kind === op,
-      base = op === "settings" ? gym : item;
+    const base = op === "settings" ? gym : item;
     async function submit(e: React.FormEvent<HTMLFormElement>) {
       e.preventDefault();
       const v: Row = { id: base.id, member: base.member };
@@ -680,211 +678,60 @@ function App() {
       "price days limit family_limit discount paid amount opening actual cost min qty kg capacity member plan trainer product machine class value max".split(
         " ",
       );
+    if (user.id)
+      return (
+        <GuidedForm
+          key={op}
+          op={op}
+          base={base}
+          fields={forms[op][1]}
+          labels={labels}
+          options={opts}
+          numbers={numbers}
+          list={list}
+          shift={shift}
+          today={today}
+          error={error}
+          clear={() => E("")}
+          busy={busy}
+          submit={submit}
+          close={() => show()}
+        />
+      );
     return (
       <form key={op} onSubmit={submit}>
-        {op === "reserve" && (
-          <p>
-            Selecciona una clase y un miembro. Si ya tiene una reserva, se
-            cancelará.
+        <div className="fields single">
+          {forms[op][1].split(" ").map((k) => (
+            <label key={k}>
+              {k === "name" ? "Usuario" : labels[k]}
+              <input
+                required
+                name={k}
+                type={
+                  k === "capacity"
+                    ? "number"
+                    : k === "password"
+                      ? "password"
+                      : "text"
+                }
+                min={k === "capacity" ? 1 : undefined}
+                placeholder={
+                  k === "password" && op === "setup"
+                    ? "Mínimo 10 caracteres"
+                    : undefined
+                }
+              />
+            </label>
+          ))}
+        </div>
+        {error && (
+          <p role="alert" className="error">
+            {error}
           </p>
         )}
-        {op === "subscribe" && (
-          <>
-            <div className="guided-intro">
-              <div className="guided-step">
-                <b>1</b>
-                <span>
-                  <strong>Selecciona el miembro</strong>
-                  <small>Busca por nombre o documento.</small>
-                </span>
-              </div>
-              <div className="guided-step">
-                <b>2</b>
-                <span>
-                  <strong>Elige el plan</strong>
-                  <small>
-                    La renovación empieza al terminar el plan actual.
-                  </small>
-                </span>
-              </div>
-              <div className="guided-step">
-                <b>3</b>
-                <span>
-                  <strong>Confirma el cobro</strong>
-                  <small>Admite pago completo o abono parcial.</small>
-                </span>
-              </div>
-            </div>
-            <div className="modal-note">
-              <I.Info /> Para registrar un pago debes tener una caja abierta. El
-              saldo pendiente se podrá abonar después desde el perfil del
-              miembro.
-            </div>
-          </>
-        )}
-        <div className={"fields " + (user.id ? "" : "single")}>
-          {forms[op][1].split(" ").map((field) => {
-            const k = field.replace("?", ""),
-              optional = k !== field,
-              selectedPlan =
-                op === "subscribe"
-                  ? list("plan").find(
-                      (p) =>
-                        String(p.id) ===
-                        String(subscriptionPlan || base.plan || ""),
-                    )
-                  : undefined;
-            if (
-              op === "subscribe" &&
-              k === "family_members" &&
-              (!selectedPlan || Number(selectedPlan.family_limit || 1) <= 1)
-            )
-              return null;
-            const related = [
-                "member",
-                "plan",
-                "trainer",
-                "class",
-                "machine",
-                "product",
-              ].includes(k),
-              choices = related
-                ? list(k)
-                : k === "type"
-                  ? op === "stock"
-                    ? ["Entrada", "Salida"]
-                    : ["Ingreso", "Egreso"]
-                  : opts[k];
-            const type =
-              k === "physical"
-                ? "checkbox"
-                : ["file", "photo"].includes(k)
-                  ? "file"
-                  : numbers.includes(k)
-                    ? "number"
-                    : ["expires", "acquired", "next"].includes(k)
-                      ? "date"
-                      : k === "date"
-                        ? "datetime-local"
-                        : ["email", "password"].includes(k)
-                          ? k
-                          : "text";
-            const props = {
-              name: k,
-              required: !optional,
-              defaultValue:
-                type === "file"
-                  ? undefined
-                  : (base[k] ??
-                    (["limit", "discount", "paid", "min", "cost"].includes(k)
-                      ? 0
-                      : k === "qty"
-                        ? 1
-                        : undefined)),
-            };
-            return (
-              <label
-                key={k}
-                className={
-                  ["details", "physical", "benefits"].includes(k) ? "wide" : ""
-                }
-              >
-                {k === "name" && ["setup", "user", "login"].includes(op)
-                  ? "Usuario"
-                  : k === "file"
-                    ? "Adjunto PDF"
-                    : labels[k]}
-                {choices ? (
-                  <select
-                    {...props}
-                    onChange={
-                      k === "plan"
-                        ? (e) => setSubscriptionPlan(e.target.value)
-                        : undefined
-                    }
-                  >
-                    <option value="">
-                      {related && !choices.length
-                        ? "Sin registros disponibles"
-                        : "Seleccionar"}
-                    </option>
-                    {choices.map((a: any) => (
-                      <option key={a.id || a} value={a.id || a}>
-                        {a.name || a}
-                        {k === "plan" || k === "product"
-                          ? " · " + money(a.price)
-                          : k === "member" && a.doc
-                            ? " · " + a.doc
-                            : k === "class"
-                              ? " · " + date(a.date)
-                              : ""}
-                      </option>
-                    ))}
-                  </select>
-                ) : ["details", "notes", "benefits", "family_members"].includes(
-                    k,
-                  ) ? (
-                  <textarea {...props} />
-                ) : (
-                  <input
-                    {...props}
-                    type={type}
-                    min={type === "number" ? 0 : undefined}
-                    step={k === "kg" ? "0.1" : undefined}
-                    accept={
-                      k === "file"
-                        ? "application/pdf"
-                        : k === "photo"
-                          ? "image/png,image/jpeg,image/webp"
-                          : undefined
-                    }
-                    placeholder={
-                      k === "password" && op !== "login"
-                        ? "Mínimo 10 caracteres"
-                        : undefined
-                    }
-                  />
-                )}
-              </label>
-            );
-          })}
-        </div>
-        {op === "subscribe" && (
-          <div className="selection-summary">
-            <div>
-              <small>Resumen del plan</small>
-              <strong>
-                {list("plan").find(
-                  (p) =>
-                    String(p.id) ===
-                    String(subscriptionPlan || base.plan || ""),
-                )?.name || "Selecciona un plan para continuar"}
-              </strong>
-            </div>
-            <div className="summary-price">
-              <small>Precio del plan</small>
-              <strong>
-                {(() => {
-                  const p = list("plan").find(
-                    (x) =>
-                      String(x.id) ===
-                      String(subscriptionPlan || base.plan || ""),
-                  );
-                  return p ? money(p.price) : "—";
-                })()}
-              </strong>
-            </div>
-          </div>
-        )}
-        {error && <p className="error">{error}</p>}
         <div className="actions">
-          {user.id && (
-            <button type="button" className="btn" onClick={() => show()}>
-              Cancelar
-            </button>
-          )}
           <button className="btn primary" disabled={busy}>
-            {busy ? "Guardando…" : edit ? "Guardar cambios" : forms[op][0]}
+            {busy ? "Espera…" : forms[op][0]}
             <I.ArrowRight />
           </button>
         </div>
@@ -1081,7 +928,6 @@ function App() {
   const action = actions[page];
   const secondary: Row = {
     plan: admin ? "plan" : "",
-    promo: admin ? "promo" : "",
     shift: shift ? "close" : "",
     product: admin ? "product" : "",
     machine: "service",
@@ -1873,13 +1719,30 @@ function App() {
               <Dialog.Overlay className="overlay" />
               <Dialog.Content
                 aria-describedby={undefined}
-                className={"modal " + (modal === "profile" ? "big" : "")}
+                className={
+                  "modal " +
+                  (modal === "profile"
+                    ? "big"
+                    : forms[modal]
+                      ? "guided-modal"
+                      : "")
+                }
               >
                 <div className="row">
                   <Dialog.Title>
                     {title[modal] ||
                       (item.kind === modal
-                        ? "Editar registro"
+                        ? "Editar " +
+                          (
+                            {
+                              member: "miembro",
+                              plan: "plan",
+                              promo: "promoción",
+                              trainer: "entrenador",
+                              machine: "equipo",
+                              product: "producto",
+                            } as Row
+                          )[modal]
                         : forms[modal]?.[0])}
                   </Dialog.Title>
                   <Dialog.Close title="Cerrar">
