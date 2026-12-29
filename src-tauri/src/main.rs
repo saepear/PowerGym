@@ -227,7 +227,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 if setup {
                     changes.push((
                         "settings",
-                        json!({"name":need(&v,"gym")?,"capacity":num(&v,"capacity",1,100000)?}),
+                        json!({"name":"PowerGym","capacity":num(&v,"capacity",1,100000)?}),
                     ));
                 }
                 title = format!("Alta de usuario · {name}");
@@ -239,8 +239,8 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 changes.push(("user", u));
             }
             "settings" if admin => {
-                need(&v, "name")?;
                 entry["capacity"] = num(&v, "capacity", 1, 100000)?.into();
+                entry["name"] = "PowerGym".into();
                 entry["id"] = rows(&r, "settings").next().unwrap()["id"].clone();
                 changes.push(("settings", entry));
                 title = "Configuración actualizada".into()

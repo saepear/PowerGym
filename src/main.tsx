@@ -113,7 +113,6 @@ const labels: Row = {
   actor: "Usuario",
   target: "Registro afectado",
   operator: "Operador",
-  gym: "Nombre del gimnasio",
   subscription: "Membresía",
   count: "Entradas",
   value: "Ingresos",
@@ -122,7 +121,7 @@ const labels: Row = {
   occupancy: "Reservas",
 };
 const forms: Record<string, [string, string]> = {
-  setup: ["Crear administrador", "gym capacity name password"],
+  setup: ["Crear administrador", "capacity name password"],
   login: ["Iniciar sesión", "name password"],
   member: [
     "Nuevo miembro",
@@ -149,7 +148,7 @@ const forms: Record<string, [string, string]> = {
   reserve: ["Gestionar reserva", "class member"],
   machine: ["Nuevo equipo", "name location? acquired? cost state next?"],
   service: ["Registrar mantenimiento", "machine state cost next? details"],
-  settings: ["Editar establecimiento", "name capacity"],
+  settings: ["Editar establecimiento", "capacity"],
   user: ["Nuevo usuario", "name password role physical?"],
 };
 const opts: Row = {
@@ -463,7 +462,7 @@ function App() {
     sport = admin || user.role === "Entrenador";
   const list = (k: string): Row[] => snap.data?.[k] || [],
     get = (k: string, id: number) => list(k).find((x) => x.id === id) || {};
-  const gym = list("settings")[0] || {},
+  const gym: Row = { ...(list("settings")[0] || {}), name: "PowerGym" },
     today = snap.today || "",
     month = today.slice(0, 7),
     shift = list("shift").find((x) => !x.closed);
@@ -1661,11 +1660,11 @@ function App() {
                     <I.ShieldCheck />
                   </i>
                   <h1>
-                    {snap.setup ? "Configura PowerGym" : "Bienvenido de nuevo"}
+                    {snap.setup ? "Crea el administrador de PowerGym" : "Bienvenido de nuevo"}
                   </h1>
                   <p>
                     {snap.setup
-                      ? "Registra tu gimnasio y crea la primera cuenta de administrador."
+                      ? "Define el aforo y crea la primera cuenta de administrador."
                       : "Ingresa tus credenciales para continuar."}
                   </p>
                   {form(login)}
