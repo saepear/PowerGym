@@ -1,5 +1,6 @@
 [package]
 name="powergym"
+default-run="powergym"
 version="0.1.0"
 edition="2021"
 [build-dependencies]
