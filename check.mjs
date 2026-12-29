@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import jsQR from "jsqr";
 const browser = await chromium.launch();
 const page = await browser.newPage({
   viewport: { width: 1300, height: 880 },
@@ -47,6 +48,34 @@ try {
   await click("Nuevo miembro");
   await shot("member");
   await submit({ name: "Miembro prueba", doc: "111" });
+  await click("Carné QR");
+  await click("Generar QR");
+  async function readPass() {
+    await page.getByRole("button", { name: "Imprimir carné" }).waitFor();
+    const pixels = await page.locator(".pass > svg").evaluate(async (svg) => {
+      const img = new Image();
+      img.src =
+        "data:image/svg+xml;charset=utf-8," +
+        encodeURIComponent(new XMLSerializer().serializeToString(svg));
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 416;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, 416, 416);
+      return Array.from(ctx.getImageData(0, 0, 416, 416).data);
+    });
+    const code = jsQR(new Uint8ClampedArray(pixels), 416, 416)?.data;
+    if (!/^PG[A-F0-9]{32}$/.test(code)) throw Error("QR ilegible");
+    return code;
+  }
+  const old = await readPass();
+  await click("Reemplazar QR");
+  await click("Confirmar reemplazo");
+  await page.getByRole("button", { name: "Imprimir carné" }).waitFor();
+  const token = await readPass();
+  if (token === old) throw Error("QR sin reemplazar");
+  await shot("card");
+  await click("Volver al perfil");
   await click("Asignar o renovar");
   await page.locator("[name=plan]").selectOption({ index: 1 });
   await shot("subscribe");
@@ -65,7 +94,11 @@ try {
   await page.waitForSelector(".receipt");
   await page.keyboard.press("Escape");
   await click("Control de acceso");
-  await page.locator(".scan input").fill("111");
+  await page.locator(".scan input").fill(old);
+  await click("Registrar entrada");
+  await page.waitForSelector("text=Acceso denegado");
+  await page.keyboard.press("Escape");
+  await page.locator(".scan input").fill(token);
   await click("Registrar entrada");
   await page.waitForSelector("text=Acceso permitido");
   await page.keyboard.press("Escape");
@@ -99,6 +132,7 @@ try {
   await page.waitForSelector("text=Caja cerrada");
   await click("Reportes");
   await page.waitForSelector("text=Asistencia mensual");
+  await page.getByText("Falta historial").waitFor();
   await click("Cambiar tema");
   for (const [section, action, fields] of [
     [
@@ -130,13 +164,21 @@ try {
       },
     ],
     ["Clases", "Gestionar reserva", { class: 1, member: 1 }],
-    ["Configuración", "Editar establecimiento", { capacity: "100" }],
+    [
+      "Configuración",
+      "Editar configuración",
+      { capacity: "100", renew_days: "30", idle_days: "9" },
+    ],
   ]) {
     await click(section);
     await click(action);
     await submit(fields);
     await page.waitForSelector(".flow", { state: "detached" });
   }
+  await click("Notificaciones");
+  await page.locator(".notice").filter({ hasText: "Miembro prueba" }).click();
+  await page.getByText("Perfil del miembro").waitFor();
+  await page.keyboard.press("Escape");
   await click("Clases");
   await click("Gestionar reserva");
   for (const k of ["class", "member"])

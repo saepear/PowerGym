@@ -1,4 +1,5 @@
 import { GuidedForm } from "./GuidedForm";
+import { AccessCard } from "./AccessCard";
 import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke, isTauri } from "@tauri-apps/api/core";
@@ -117,6 +118,7 @@ const labels: Row = {
   operator: "Operador",
   subscription: "Membresía",
   count: "Entradas",
+  absent: "Días sin asistir",
   value: "Ingresos",
   max: "Usos máximos (0 sin límite)",
   total: "Total",
@@ -150,7 +152,7 @@ const forms: Record<string, [string, string]> = {
   reserve: ["Gestionar reserva", "class member"],
   machine: ["Nuevo equipo", "name location? acquired? cost state next?"],
   service: ["Registrar mantenimiento", "machine state cost next? details"],
-  settings: ["Editar establecimiento", "capacity"],
+  settings: ["Editar configuración", "capacity renew_days idle_days"],
   user: ["Nuevo usuario", "name password role physical?"],
 };
 const opts: Row = {
@@ -464,19 +466,27 @@ function App() {
     sport = admin || user.role === "Entrenador";
   const list = (k: string): Row[] => snap.data?.[k] || [],
     get = (k: string, id: number) => list(k).find((x) => x.id === id) || {};
-  const gym: Row = { ...(list("settings")[0] || {}), name: "PowerGym" },
+  const gym: Row = {
+      renew_days: 7,
+      idle_days: 14,
+      ...(list("settings")[0] || {}),
+      name: "PowerGym",
+    },
     today = snap.today || "",
     month = today.slice(0, 7),
     shift = list("shift").find((x) => !x.closed);
+  const belongs = (sub: Row, id: number) =>
+    sub.member === id || sub.members?.includes(id);
   const subs = list("sub"),
     payments = list("payment"),
     members = list("member").map((m) => {
-      const plans = subs.filter((x) => x.member === m.id && !x.cancel);
+      const plans = subs.filter((x) => belongs(x, m.id) && !x.cancel);
       const a =
         plans.find((x) => x.active) || plans.find((x) => x.freeze) || plans[0];
       return {
         ...m,
         plan: a?.name,
+        holder: a?.member,
         end: a?.end,
         status: !a
           ? "Sin plan"
@@ -524,12 +534,46 @@ function App() {
     active = members.filter((x) => x.status === "Activa"),
     due = active.filter(
       (x) =>
-        Date.parse(x.end) - Date.parse(today) < 7 * 86400000 &&
-        !subs.some((a) => a.member === x.id && !a.cancel && a.start > x.end),
+        Date.parse(x.end) - Date.parse(today) < gym.renew_days * 86400000 &&
+        !subs.some((a) => belongs(a, x.id) && !a.cancel && a.start > x.end),
     ),
     pct = Math.round((100 * inside.length) / (gym.capacity || 1));
+  const idle = active
+    .map(
+      (m) =>
+        ({
+          ...m,
+          absent: Math.floor(
+            (Date.parse(today) -
+              Date.parse(
+                (entries.find((x) => x.member === m.id)?.at || m.at).slice(
+                  0,
+                  10,
+                ),
+              )) /
+              86400000,
+          ),
+        }) as Row,
+    )
+    .filter((m) => m.absent >= gym.idle_days)
+    .sort((a, b) => b.absent - a.absent);
+  const notices = desk
+    ? [
+        ...due
+          .sort((a, b) => a.end.localeCompare(b.end))
+          .map((m) => ({
+            member: m,
+            text: m.end === today ? "Vence hoy" : "Vence el " + date(m.end),
+            icon: I.CalendarClock,
+          })),
+        ...idle.map((m) => ({
+          member: m,
+          text: m.absent + " días sin asistir",
+          icon: I.UserRoundClock,
+        })),
+      ]
+    : [];
   const alerts = [
-    ...due.map((m) => m.name + " · Vence el " + date(m.end)),
     ...list("product")
       .filter((x) => x.qty <= x.min)
       .map((x) => x.name + " · Stock bajo (" + x.qty + ")"),
@@ -560,6 +604,8 @@ function App() {
               ? "member"
               : "home",
         );
+      else if (op === "issue_qr" || op === "revoke_qr")
+        show("card", { id: v.member });
       else if (op === "access") {
         K("");
         signal(res.result.status !== "Denegado");
@@ -675,7 +721,7 @@ function App() {
       run(op, v);
     }
     const numbers =
-      "price days limit family_limit discount paid amount opening actual cost min qty kg capacity member plan trainer product machine class value max".split(
+      "price days limit family_limit discount paid amount opening actual cost min qty kg capacity renew_days idle_days member plan trainer product machine class value max".split(
         " ",
       );
     if (user.id)
@@ -792,7 +838,14 @@ function App() {
             (delta > 0 ? "+" : "") + money(delta) + " vs. mes anterior",
             I.Wallet,
           ],
-          ["Por vencer", due.length, "Próximos 7 días", I.CalendarClock],
+          [
+            "Por vencer",
+            due.length,
+            gym.renew_days === 1
+              ? "Hoy"
+              : "Próximos " + gym.renew_days + " días",
+            I.CalendarClock,
+          ],
           [
             "Personas dentro",
             <>
@@ -1250,6 +1303,45 @@ function App() {
               table(payments, "at name category amount method", print)
             ) : (
               <>
+                {snap.forecast && (
+                  <section className="panel forecast">
+                    <h2>
+                      <I.CalendarRange />
+                      Renovaciones en los próximos 30 días
+                    </h2>
+                    <div className="selection-summary">
+                      <div>
+                        <small>Contratos por vencer</small>
+                        <strong>{snap.forecast.upcoming}</strong>
+                      </div>
+                      <div>
+                        <small>Ya renovados</small>
+                        <strong>{snap.forecast.scheduled}</strong>
+                      </div>
+                      <div>
+                        <small>Renovaciones estimadas en total</small>
+                        <strong>
+                          {snap.forecast.estimate ?? "Falta historial"}
+                        </strong>
+                      </div>
+                    </div>
+                    <p>
+                      {snap.forecast.observed < 10
+                        ? "Se necesitan 10 vencimientos con seguimiento completo. Hay " +
+                          snap.forecast.observed +
+                          "."
+                        : snap.forecast.renewed +
+                          " de " +
+                          snap.forecast.observed +
+                          " contratos se renovaron en los 7 días siguientes al vencimiento. Aplicamos esa tasa a los pendientes y sumamos los ya renovados."}
+                    </p>
+                    <small>
+                      Se toman 90 días de historial con una semana completa de
+                      seguimiento. Cada plan familiar cuenta una vez. Se
+                      excluyen cancelaciones y congelaciones.
+                    </small>
+                  </section>
+                )}
                 <h2>Ingresos por plan del mes</h2>
                 {table(byPlan, "name value")}
                 <h2>Próximos vencimientos</h2>
@@ -1285,20 +1377,11 @@ function App() {
                     ))}
                   </div>
                 </section>
-                <h2>Miembros activos sin visitas en 14 días</h2>
-                {table(
-                  active.filter(
-                    (m) =>
-                      Date.parse(today) -
-                        Date.parse(
-                          (
-                            entries.find((a) => a.member === m.id)?.at || m.at
-                          ).slice(0, 10),
-                        ) >=
-                      14 * 86400000,
-                  ),
-                  "name phone end",
-                )}
+                <h2>
+                  Miembros activos sin visitas durante {gym.idle_days} días o
+                  más
+                </h2>
+                {table(idle, "name phone absent end")}
                 <h2>Asistencia mensual</h2>
                 {table(
                   members.map((m) => ({
@@ -1320,6 +1403,11 @@ function App() {
             <section className="panel">
               <h2>{gym.name}</h2>
               <p>Capacidad de {gym.capacity} personas · COP · Base local</p>
+              <p>
+                La campana avisa de vencimientos durante los últimos{" "}
+                {gym.renew_days} días de vigencia y de inactividad a partir de{" "}
+                {gym.idle_days} días sin entradas. Los avisos son internos.
+              </p>
               <label>
                 <input
                   type="checkbox"
@@ -1352,7 +1440,10 @@ function App() {
   }
   function profile() {
     const m = members.find((x) => x.id === item.id) || {},
-      own = (k: string) => list(k).filter((x) => x.member === m.id);
+      own = (k: string) =>
+        list(k).filter((x) =>
+          k === "sub" ? belongs(x, m.id) : x.member === m.id,
+        );
     return (
       <div className="stack">
         <div className="row">
@@ -1369,7 +1460,12 @@ function App() {
               </small>
             </div>
           </div>
-          {desk && btn("member", "Editar", m)}
+          {desk && (
+            <div className="flex gap-2">
+              {btn("card", "Carné QR", { id: m.id }, false, I.QrCode)}
+              {btn("member", "Editar", m)}
+            </div>
+          )}
         </div>
         <div className="fields">
           {["doc", "phone", "email", "emergency", "notes", "at", "trainer"].map(
@@ -1406,11 +1502,29 @@ function App() {
                 {a.members?.length > 1
                   ? `· ${a.members.length} integrantes`
                   : ""}
+                {a.members?.length > 1 && (
+                  <p>
+                    Familia ·{" "}
+                    {a.members
+                      .map((id: number) => get("member", id).name)
+                      .join(", ")}
+                  </p>
+                )}
                 <p>
-                  Saldo {money(a.price - a.paid)}{" "}
+                  {a.member === m.id
+                    ? "Saldo " + money(a.price - a.paid)
+                    : "Titular · " + get("member", a.member).name}{" "}
                   {a.cancel ? " · Cancelada · " + a.cancel : ""}
                 </p>
-                {!a.cancel && (
+                {a.member !== m.id && (
+                  <button
+                    className="btn"
+                    onClick={() => show("profile", get("member", a.member))}
+                  >
+                    Ver titular
+                  </button>
+                )}
+                {!a.cancel && a.member === m.id && (
                   <div className="flex gap-2">
                     {a.price > a.paid && btn("pay", "Abonar", a)}
                     {(a.active || a.freeze) && (
@@ -1499,9 +1613,47 @@ function App() {
               ))}
           </>
         );
+      case "card": {
+        const person = members.find((m) => m.id === item.id);
+        return desk && person ? (
+          <AccessCard
+            key={person.qr || "empty"}
+            member={{
+              id: person.id,
+              name: person.name,
+              qr: person.qr,
+              status: person.status,
+              plan: person.plan,
+            }}
+            busy={busy}
+            onBack={() => show("profile", person)}
+            onChange={(op) => run(op, { member: person.id })}
+          />
+        ) : null;
+      }
       case "alerts":
-        return alerts.length ? (
-          alerts.map((a, i) => <p key={i}>{a}</p>)
+        return alerts.length || notices.length ? (
+          <>
+            {notices.map(({ member: m, text, icon: Icon }) => (
+              <button
+                key={m.id + text}
+                className="notice"
+                onClick={() => show("profile", m)}
+              >
+                <Icon />
+                <span>
+                  {m.name}
+                  <small>
+                    {m.plan} · {text}
+                  </small>
+                </span>
+                <I.ChevronRight />
+              </button>
+            ))}
+            {alerts.map((a, i) => (
+              <p key={i}>{a}</p>
+            ))}
+          </>
         ) : (
           <p>No hay alertas pendientes.</p>
         );
@@ -1551,6 +1703,7 @@ function App() {
   }
   const title: Row = {
     profile: "Perfil del miembro",
+    card: "Carné de acceso",
     search: "Búsqueda rápida",
     alerts: "Notificaciones",
     receipt: "Comprobante",
@@ -1674,7 +1827,7 @@ function App() {
                   onClick={() => show("alerts")}
                 >
                   <I.Bell />
-                  {!!alerts.length && <b className="dot" />}
+                  {!!(alerts.length + notices.length) && <b className="dot" />}
                 </button>
               </header>
               <motion.article

@@ -1,6 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use argon2::{
-    password_hash::{rand_core::OsRng, SaltString},
+    password_hash::{
+        rand_core::{OsRng, RngCore},
+        SaltString,
+    },
     Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
 };
 use chrono::{Days, Local, NaiveDate};
@@ -61,6 +64,45 @@ fn subscription_belongs(a: &V, id: i64) -> bool {
         || a["members"]
             .as_array()
             .is_some_and(|members| members.iter().any(|member| member.as_i64() == Some(id)))
+}
+// One observation per contract, including a family contract only once.
+fn renewals(records: &[V], today: NaiveDate) -> V {
+    let mut grouped = std::collections::HashMap::<i64, Vec<(NaiveDate, NaiveDate, bool)>>::new();
+    for sub in
+        rows(records, "sub").filter(|x| s(x, "cancel").is_empty() && s(x, "freeze").is_empty())
+    {
+        if let (Ok(start), Ok(end)) = (day(s(sub, "start")), day(s(sub, "end"))) {
+            grouped.entry(n(sub, "member")).or_default().push((
+                start,
+                end,
+                n(sub, "limit") == 0 || n(sub, "used") < n(sub, "limit"),
+            ));
+        }
+    }
+    let (mut observed, mut renewed, mut upcoming, mut scheduled) = (0i64, 0i64, 0i64, 0i64);
+    for plans in grouped.values_mut() {
+        plans.sort_unstable();
+        for (idx, &(start, end, available)) in plans.iter().enumerate() {
+            let days = (end - today).num_days();
+            let next = plans
+                .get(idx + 1)
+                .is_some_and(|(date, _, _)| (*date - end).num_days() <= 7);
+            if (-97..=-8).contains(&days) {
+                observed += 1;
+                if next {
+                    renewed += 1;
+                }
+            } else if (0..30).contains(&days) && start <= today && available {
+                upcoming += 1;
+                if next {
+                    scheduled += 1;
+                }
+            }
+        }
+    }
+    let estimate = (observed >= 10)
+        .then(|| scheduled + ((upcoming - scheduled) * renewed + observed / 2) / observed);
+    json!({"observed":observed,"renewed":renewed,"upcoming":upcoming,"scheduled":scheduled,"estimate":estimate})
 }
 fn cash(r: &[V], shift: i64) -> i64 {
     rows(r, "payment")
@@ -227,7 +269,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 if setup {
                     changes.push((
                         "settings",
-                        json!({"name":"PowerGym","capacity":num(&v,"capacity",1,100000)?}),
+                        json!({"name":"PowerGym","capacity":num(&v,"capacity",1,100000)?,"renew_days":7,"idle_days":14}),
                     ));
                 }
                 title = format!("Alta de usuario · {name}");
@@ -239,11 +281,51 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 changes.push(("user", u));
             }
             "settings" if admin => {
+                let original = rows(&r, "settings")
+                    .next()
+                    .ok_or("Falta la configuración")?;
+                for (field, default) in [("renew_days", 7), ("idle_days", 14)] {
+                    entry[field] = if v.get(field).is_some() {
+                        num(&v, field, 1, 365)?
+                    } else {
+                        original[field].as_i64().unwrap_or(default)
+                    }
+                    .into();
+                }
                 entry["capacity"] = num(&v, "capacity", 1, 100000)?.into();
                 entry["name"] = "PowerGym".into();
-                entry["id"] = rows(&r, "settings").next().unwrap()["id"].clone();
+                entry["id"] = original["id"].clone();
                 changes.push(("settings", entry));
                 title = "Configuración actualizada".into()
+            }
+            "issue_qr" | "revoke_qr" if desk => {
+                let mut member = find(&r, "member", mid)?.clone();
+                let existing = !s(&member, "qr").is_empty();
+                if op == "issue_qr" {
+                    let mut bytes = [0u8; 16];
+                    OsRng.try_fill_bytes(&mut bytes).map_err(err)?;
+                    let token = format!("PG{:032X}", u128::from_be_bytes(bytes));
+                    if rows(&r, "member")
+                        .any(|m| ["doc", "code", "qr"].iter().any(|k| s(m, k) == token))
+                    {
+                        return Err("Vuelve a generar el código".into());
+                    }
+                    member["qr"] = token.into();
+                    title = if existing {
+                        "Reemplazo de QR"
+                    } else {
+                        "Emisión de QR"
+                    }
+                    .into();
+                } else {
+                    if !existing {
+                        return Err("El miembro no tiene un QR vigente".into());
+                    }
+                    member["qr"] = V::Null;
+                    title = "Revocación de QR".into();
+                }
+                title += &format!(" · {}", s(&member, "name"));
+                changes.push(("member", member));
             }
             "member" | "trainer" | "plan" | "product" | "machine" | "class" | "promo"
                 if admin || (desk && op == "member") || (sport && op == "class") =>
@@ -256,6 +338,16 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 let fields = match op {
                     "member" => {
                         let doc = need(&v, "doc")?;
+                        for value in [doc, s(&v, "code")] {
+                            if value.len() == 34
+                                && value.starts_with("PG")
+                                && value[2..].bytes().all(|b| b.is_ascii_hexdigit())
+                            {
+                                return Err(
+                                    "Ese formato está reservado para los carnés de PowerGym".into(),
+                                );
+                            }
+                        }
                         if rows(&r, "member").any(|m| {
                             n(m, "id") != id
                                 && [doc, s(&v, "code")].iter().any(|x| {
@@ -344,8 +436,8 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 let m = find(&r, "member", mid)?;
                 let p = find(&r, "plan", n(&v, "plan"))?;
                 let mut start = today;
-                for a in
-                    rows(&r, "sub").filter(|a| n(a, "member") == mid && s(a, "cancel").is_empty())
+                for a in rows(&r, "sub")
+                    .filter(|a| subscription_belongs(a, mid) && s(a, "cancel").is_empty())
                 {
                     if !s(a, "freeze").is_empty() {
                         return Err("Reactiva primero la membresía congelada".into());
@@ -396,7 +488,20 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                             .ok_or(format!("Familiar no encontrado: {doc}"))?;
                         let family_id = n(member, "id");
                         if family_members.contains(&family_id) {
-                            return Err("No repitas el miembro titular".into());
+                            return Err("Cada integrante debe aparecer una sola vez".into());
+                        }
+                        if rows(&r, "sub").any(|a| {
+                            subscription_belongs(a, family_id)
+                                && s(a, "cancel").is_empty()
+                                && (!s(a, "freeze").is_empty()
+                                    || ((n(a, "limit") == 0 || n(a, "used") < n(a, "limit"))
+                                        && s(a, "end") >= start.to_string().as_str()
+                                        && s(a, "start") <= end.to_string().as_str()))
+                        }) {
+                            return Err(format!(
+                                "{} ya tiene una membresía en ese período o una congelada",
+                                s(member, "name")
+                            ));
                         }
                         family_members.push(family_id);
                     }
@@ -433,7 +538,12 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                     }
                     _ => {
                         if rows(&r, "sub").any(|b| {
-                            n(b, "member") == mid
+                            (subscription_belongs(b, mid)
+                                || a["members"].as_array().is_some_and(|ids| {
+                                    ids.iter().any(|id| {
+                                        id.as_i64().is_some_and(|i| subscription_belongs(b, i))
+                                    })
+                                }))
                                 && s(b, "cancel").is_empty()
                                 && s(b, "start") > s(&a, "end")
                         }) {
@@ -458,11 +568,12 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
             }
             "access" if desk || role == "Quiosco" => {
                 let doc = need(&v, "doc")?;
-                let m = rows(&r, "member").find(|m| s(m, "doc") == doc || s(m, "code") == doc);
+                let m = rows(&r, "member")
+                    .find(|m| s(m, "doc") == doc || s(m, "code") == doc || s(m, "qr") == doc);
                 let mid = m.map_or(0, |m| n(m, "id"));
                 let label = m.map_or("Sin identificar", |m| s(m, "name"));
                 let mut status = "Denegado";
-                let mut reason = "Documento no registrado".to_string();
+                let mut reason = "Documento o código no reconocido".to_string();
                 if mid > 0 {
                     if v["exit"] == true {
                         if inside(&r, mid) {
@@ -695,6 +806,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
             let gym = rows(&r, "settings").next();
             return Ok(json!({"user":user,"data":{"settings":[gym]},"result":result,"today":t}));
         }
+        let forecast = admin.then(|| renewals(&r, today));
         let mut data = json!({});
         for mut a in r {
             let k = s(&a, "kind").to_owned();
@@ -733,7 +845,9 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
             }
             data["member"] = ms.into();
         }
-        Ok(json!({"user":user,"data":data,"result":result,"today":t,"target":target}))
+        Ok(
+            json!({"user":user,"data":data,"result":result,"today":t,"target":target,"forecast":forecast}),
+        )
     }
 }
 fn inside_slice(data: &V, id: i64) -> bool {
@@ -948,5 +1062,85 @@ mod tests {
         g.run("subscribe", json!({"member":holder,"plan":plan,"family_members":"F1","discount":0,"paid":150000,"method":"Efectivo"})).await.unwrap();
         let access = g.run("access", json!({"doc":"F1"})).await.unwrap();
         assert_eq!(access["result"]["status"], "Entrada");
+        let linked = access["result"]["member"].clone();
+        let renewal = g
+            .run(
+                "subscribe",
+                json!({"member":linked,"plan":plan,"paid":0,"discount":0}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            renewal["data"]["sub"][0]["start"],
+            (Local::now().date_naive() + Days::new(30)).to_string()
+        );
+        assert!(g
+            .run(
+                "freeze",
+                json!({"member":holder,"id":renewal["data"]["sub"][1]["id"]})
+            )
+            .await
+            .is_err());
+    }
+    #[test]
+    fn renewal_window_and_small_sample() {
+        let today = day("2026-12-01").unwrap();
+        let mut r = vec![];
+        assert_eq!(renewals(&r, today)["estimate"], V::Null);
+        for id in 1..=10 {
+            r.push(json!({"kind":"sub","member":id,"start":"2026-10-22","end":"2026-11-20"}));
+            if id <= 5 {
+                r.push(json!({"kind":"sub","member":id,"start":"2026-11-21","end":"2026-12-20"}));
+            }
+        }
+        r.push(json!({"kind":"sub","member":1,"start":"2026-12-21","end":"2027-01-19"}));
+        r.push(json!({"kind":"sub","member":2,"start":"2026-12-21","end":"2027-01-19","cancel":"Cambio"}));
+        assert_eq!(
+            renewals(&r, today),
+            json!({"observed":10,"renewed":5,"upcoming":5,"scheduled":1,"estimate":3})
+        );
+    }
+    #[tokio::test]
+    async fn independent_qr_and_reader_code() {
+        let mut g = Gym::open(None).await.unwrap();
+        g.run(
+            "setup",
+            json!({"name":"A","password":"credentials","capacity":5}),
+        )
+        .await
+        .unwrap();
+        let id = g
+            .run("member", json!({"name":"M","doc":"A","code":"card"}))
+            .await
+            .unwrap()["target"]
+            .clone();
+        let token = g.run("issue_qr", json!({"member":id})).await.unwrap()["data"]["member"][0]
+            ["qr"]
+            .clone();
+        assert_eq!(
+            g.run("access", json!({"doc":token})).await.unwrap()["result"]["reason"],
+            "Sin membresía vigente"
+        );
+        g.run("revoke_qr", json!({"member":id})).await.unwrap();
+        for (doc, expected) in [
+            (token, json!(0)),
+            (json!("card"), id.clone()),
+            (json!("A"), id.clone()),
+        ] {
+            assert_eq!(
+                g.run("access", json!({"doc":doc})).await.unwrap()["result"]["member"],
+                expected
+            );
+        }
+        g.run(
+            "user",
+            json!({"name":"K","password":"credentials","role":"Quiosco"}),
+        )
+        .await
+        .unwrap();
+        g.run("login", json!({"name":"K","password":"credentials"}))
+            .await
+            .unwrap();
+        assert!(g.run("issue_qr", json!({"member":id})).await.is_err());
     }
 }

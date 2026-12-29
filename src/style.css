@@ -1031,7 +1031,96 @@ input::file-selector-button {
     text-align: left;
   }
 }
+.credential {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  gap: 26px;
+  align-items: center;
+}
+.pass {
+  background: white;
+  color: #151914;
+  border-radius: 18px;
+  border: 1px solid #ccc;
+  padding: 18px;
+  text-align: center;
+  break-inside: avoid;
+}
+.pass .row {
+  background: #141713;
+  color: white;
+  margin: -18px -18px 14px;
+  padding: 16px 20px;
+  border-radius: 17px 17px 0 0;
+}
+.pass .row b {
+  font-size: 20px;
+  font-weight: 800;
+  color: #9dfa45;
+  letter-spacing: -0.8px;
+}
+.pass svg {
+  margin: auto;
+  max-width: 100%;
+}
+.pass-placeholder {
+  display: grid;
+  place-items: center;
+  height: 208px;
+  color: #a4ada0;
+}
+.pass h2 {
+  justify-content: center;
+  margin: 10px 0 3px;
+}
+.pass small {
+  color: #51594f;
+}
+.pass-actions,
+.pass-actions > div {
+  display: grid;
+  gap: 10px;
+}
+.pass-actions p {
+  margin: 0 0 8px;
+}
+.pass-actions .text {
+  margin-top: 8px;
+}
+.pass-actions .danger {
+  background: #ff8580;
+  color: #220606;
+}
+.notice {
+  width: 100%;
+  padding: 14px 10px;
+  justify-content: start;
+  text-align: left;
+  white-space: normal;
+  border-top: 1px solid var(--line);
+}
+.notice:hover {
+  background: var(--hover);
+}
+.notice small {
+  display: block;
+  margin-top: 4px;
+}
+.notice svg:first-child {
+  color: var(--green);
+}
+.notice svg:last-child {
+  margin-left: auto;
+}
 @media print {
+  .pass-actions {
+    display: none;
+  }
+  .pass .row,
+  .pass .row b {
+    background: white;
+    color: black;
+  }
   .workspace > main,
   aside,
   .window,
@@ -1054,4 +1143,15 @@ input::file-selector-button {
 }
 .ring {
   box-shadow: none;
+}
+.forecast .selection-summary {
+  background: var(--tint);
+  gap: 18px;
+  flex-wrap: wrap;
+}
+.forecast .selection-summary strong {
+  font-size: 20px;
+}
+.forecast .selection-summary > div:last-child {
+  color: var(--green);
 }

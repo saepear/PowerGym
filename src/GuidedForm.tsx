@@ -226,13 +226,14 @@ const guides: Record<string, Guide> = {
   },
   settings: {
     steps: [
+      ["capacity", "Aforo", "Al llegar al máximo se bloquean nuevas entradas."],
       [
-        "capacity",
-        "Aforo de PowerGym",
-        "Cuando se alcance el máximo, recepción y quiosco bloquearán nuevas entradas hasta que alguien salga.",
+        "renew_days",
+        "Avisos internos",
+        "Define los plazos de la campana entre 1 y 365 días.",
       ],
     ],
-    action: "Guardar aforo",
+    action: "Guardar configuración",
   },
   user: {
     steps: [
@@ -295,7 +296,11 @@ const names: Row = {
   product: { price: "Precio de venta ($)", cost: "Costo unitario ($)" },
   user: { name: "Usuario" },
   class: { capacity: "Cupos disponibles" },
-  settings: { capacity: "Máximo de personas dentro" },
+  settings: {
+    capacity: "Máximo de personas dentro",
+    renew_days: "Días de aviso antes de vencer",
+    idle_days: "Días sin asistir para generar aviso",
+  },
 };
 const money = (value: number) => "$" + value.toLocaleString("es-CO");
 export function GuidedForm({
@@ -563,7 +568,8 @@ export function GuidedForm({
             (["details", "physical", "family_members", "reason"].includes(k) &&
               op !== "stock") ||
             fields.split(" ").length === 1 ||
-            (op === "user" && k === "role");
+            (op === "user" && k === "role") ||
+            (op === "settings" && k === "capacity");
           return (
             <label
               key={k}
@@ -639,6 +645,8 @@ export function GuidedForm({
                           "qty",
                           "amount",
                           "capacity",
+                          "renew_days",
+                          "idle_days",
                           "value",
                         ].includes(k)
                         ? 1
@@ -646,13 +654,15 @@ export function GuidedForm({
                       : undefined
                   }
                   max={
-                    k === "family_limit"
-                      ? 12
-                      : k === "value" && values.kind === "Porcentaje"
-                        ? 100
-                        : k === "discount"
-                          ? plan?.price
-                          : undefined
+                    ["renew_days", "idle_days"].includes(k)
+                      ? 365
+                      : k === "family_limit"
+                        ? 12
+                        : k === "value" && values.kind === "Porcentaje"
+                          ? 100
+                          : k === "discount"
+                            ? plan?.price
+                            : undefined
                   }
                   step={k === "kg" ? 0.1 : undefined}
                   minLength={k === "password" ? 10 : undefined}
