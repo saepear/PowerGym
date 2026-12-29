@@ -1,0 +1,787 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use argon2::{
+    password_hash::{rand_core::OsRng, SaltString},
+    Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
+};
+use chrono::{Days, Local, NaiveDate};
+use serde_json::{json, Value as V};
+use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
+use std::path::PathBuf;
+use tauri::Manager;
+use tokio::sync::Mutex;
+
+type Result<T> = std::result::Result<T, String>;
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+fn s<'a>(v: &'a V, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or("").trim()
+}
+fn n(v: &V, k: &str) -> i64 {
+    v[k].as_i64().unwrap_or(0)
+}
+fn need<'a>(v: &'a V, k: &str) -> Result<&'a str> {
+    let a = s(v, k);
+    if a.is_empty() {
+        Err(format!("Falta completar el campo {k}"))
+    } else {
+        Ok(a)
+    }
+}
+fn num(v: &V, k: &str, min: i64, max: i64) -> Result<i64> {
+    v[k].as_i64()
+        .filter(|i| (*i >= min) && (*i <= max))
+        .ok_or(format!("Valor inválido en {k}"))
+}
+fn day(d: &str) -> Result<NaiveDate> {
+    d.parse().map_err(err)
+}
+fn rows<'a>(r: &'a [V], kind: &'a str) -> impl Iterator<Item = &'a V> {
+    r.iter().filter(move |a| a["kind"] == kind)
+}
+fn find<'a>(r: &'a [V], kind: &str, id: i64) -> Result<&'a V> {
+    r.iter()
+        .find(|a| a["kind"] == kind && n(a, "id") == id)
+        .ok_or("Registro no encontrado".into())
+}
+fn valid(a: &V, t: &str) -> bool {
+    s(a, "start") <= t
+        && s(a, "end") >= t
+        && s(a, "cancel").is_empty()
+        && s(a, "freeze").is_empty()
+        && (n(a, "limit") == 0 || n(a, "used") < n(a, "limit"))
+}
+fn inside(r: &[V], id: i64) -> bool {
+    rows(r, "access")
+        .find(|a| n(a, "member") == id && a["status"] != "Denegado")
+        .is_some_and(|a| a["status"] == "Entrada")
+}
+fn cash(r: &[V], shift: i64) -> i64 {
+    rows(r, "payment")
+        .filter(|a| n(a, "shift") == shift && a["method"] == "Efectivo")
+        .map(|a| n(a, "amount"))
+        .sum()
+}
+struct Gym {
+    db: SqliteConnection,
+    user: i64,
+    dir: Option<PathBuf>,
+}
+impl Gym {
+    async fn open(dir: Option<PathBuf>) -> Result<Self> {
+        let mut opt = SqliteConnectOptions::new().in_memory(true);
+        if let Some(p) = &dir {
+            std::fs::create_dir_all(p).map_err(err)?;
+            opt = SqliteConnectOptions::new()
+                .filename(p.join("powergym.sqlite"))
+                .create_if_missing(true);
+        }
+        let mut db = SqliteConnection::connect_with(&opt).await.map_err(err)?;
+        sqlx::raw_sql("CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)));
+CREATE TABLE IF NOT EXISTS media(member INTEGER,kind TEXT,body TEXT,PRIMARY KEY(member,kind)); CREATE UNIQUE INDEX IF NOT EXISTS usernames ON records(lower(json_extract(data,'$.name'))) WHERE kind='user';
+CREATE UNIQUE INDEX IF NOT EXISTS docs ON records(json_extract(data,'$.doc')) WHERE kind='member';
+CREATE TRIGGER IF NOT EXISTS immutable BEFORE UPDATE ON records WHEN old.kind in ('audit','payment','access','stock') BEGIN SELECT RAISE(ABORT,'Historial protegido'); END;
+CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(ABORT,'Historial protegido'); END;").execute(&mut db).await.map_err(err)?;
+        Ok(Self { db, user: 0, dir })
+    }
+    async fn backup(&mut self, auto: bool) -> Result<String> {
+        let folder = self
+            .dir
+            .as_ref()
+            .ok_or("Disponible en PowerGym de escritorio")?
+            .join("Copias");
+        std::fs::create_dir_all(&folder).map_err(err)?;
+        let stamp = Local::now()
+            .format(if auto {
+                "%Y-%m-%d"
+            } else {
+                "%Y-%m-%d_%H%M%S%3f"
+            })
+            .to_string();
+        let path = folder.join(format!("PowerGym-{stamp}.sqlite"));
+        if !path.exists() {
+            sqlx::query("VACUUM INTO ?")
+                .bind(path.to_string_lossy().to_string())
+                .execute(&mut self.db)
+                .await
+                .map_err(err)?;
+        }
+        Ok(path.display().to_string())
+    }
+    async fn run(&mut self, op: &str, v: V) -> Result<V> {
+        if op == "logout" {
+            self.user = 0;
+        }
+        let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await.map_err(err)?;
+        if op == "media" {
+            let role:Option<String>=sqlx::query_scalar("SELECT json_extract(data,'$.role') FROM records WHERE id=? AND kind='user' AND coalesce(json_extract(data,'$.disabled'),0)=0").bind(self.user).fetch_optional(&mut *tx).await.map_err(err)?;
+            if !matches!(role.as_deref(), Some("Administrador" | "Recepción")) {
+                return Err("Acceso restringido".into());
+            }
+            let files: Vec<(String, String)> =
+                sqlx::query_as("SELECT kind,body FROM media WHERE member=?")
+                    .bind(n(&v, "id"))
+                    .fetch_all(&mut *tx)
+                    .await
+                    .map_err(err)?;
+            let mut out = json!({});
+            for (k, b) in files {
+                out[k] = b.into()
+            }
+            return Ok(out);
+        }
+        let mut r: Vec<V> = sqlx::query_scalar::<_, String>(
+            "SELECT json_set(data,'$.id',id,'$.kind',kind) FROM records ORDER BY id DESC",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(err)?
+        .iter()
+        .map(|x| serde_json::from_str(x).map_err(err))
+        .collect::<Result<_>>()?;
+        let setup = rows(&r, "user").next().is_none();
+        let mut uid = self.user;
+        let now = Local::now();
+        let today = now.date_naive();
+        let t = today.to_string();
+        let at = now.format("%Y-%m-%d %H:%M:%S").to_string();
+        let mut result = V::Null;
+        let mut changes: Vec<(&str, V)> = vec![];
+        let mut title = String::new();
+        if op == "login" {
+            let u = rows(&r, "user")
+                .find(|u| {
+                    s(u, "name").to_lowercase() == s(&v, "name").to_lowercase()
+                        && u["disabled"] != true
+                })
+                .ok_or("Credenciales incorrectas")?;
+            Argon2::default()
+                .verify_password(
+                    s(&v, "password").as_bytes(),
+                    &PasswordHash::new(s(u, "hash")).map_err(err)?,
+                )
+                .map_err(|_| "Credenciales incorrectas")?;
+            uid = n(u, "id");
+            title = "Inicio de sesión".into();
+        }
+        if uid == 0 && !(setup && op == "setup") {
+            return Ok(json!({"setup":setup}));
+        }
+        let me = find(&r, "user", uid).cloned().unwrap_or(V::Null);
+        if me["disabled"] == true || (!setup && me.is_null()) {
+            self.user = 0;
+            return Ok(json!({"setup":false}));
+        }
+        let role = s(&me, "role");
+        let admin = role == "Administrador" || setup;
+        let desk = admin || role == "Recepción";
+        let sport = admin || role == "Entrenador";
+        let id = n(&v, "id");
+        let mid = n(&v, "member");
+        let shift = rows(&r, "shift").find(|x| x["closed"].is_null());
+        let name = s(&v, "name");
+        let mut entry = json!({"name":name});
+        let payment = |amount: i64, category: &str, label: &str| -> Result<V> {
+            let sh = shift.ok_or("Abre un turno en Caja antes de cobrar")?;
+            let method = need(&v, "method")?;
+            if !["Efectivo", "Tarjeta", "Transferencia"].contains(&method) {
+                return Err("Método inválido".into());
+            }
+            Ok(
+                json!({"name":label,"amount":amount,"method":method,"category":category,"shift":sh["id"],"member":mid,"operator":me["name"]}),
+            )
+        };
+        match op {
+            "read" | "login" => {}
+            "backup" if admin => {
+                title = "Copia de seguridad".into();
+            }
+            "setup" | "user" if admin && (op != "setup" || setup) => {
+                need(&v, "name")?;
+                let pass = need(&v, "password")?;
+                if pass.chars().count() < 10 {
+                    return Err("Usa al menos 10 caracteres".into());
+                }
+                let role = if setup {
+                    "Administrador"
+                } else {
+                    need(&v, "role")?
+                };
+                if !["Administrador", "Recepción", "Entrenador", "Quiosco"].contains(&role) {
+                    return Err("Rol inválido".into());
+                }
+                if rows(&r, "user").any(|u| s(u, "name").to_lowercase() == name.to_lowercase()) {
+                    return Err("Usuario ya registrado".into());
+                }
+                let hash = Argon2::default()
+                    .hash_password(pass.as_bytes(), &SaltString::generate(&mut OsRng))
+                    .map_err(err)?
+                    .to_string();
+                changes.push(("user",json!({"name":name,"hash":hash,"role":role,"physical":setup||v["physical"]==true})));
+                if setup {
+                    changes.push((
+                        "settings",
+                        json!({"name":need(&v,"gym")?,"capacity":num(&v,"capacity",1,100000)?}),
+                    ));
+                }
+                title = format!("Alta de usuario · {name}");
+            }
+            "toggle" if admin && id != uid => {
+                let mut u = find(&r, "user", id)?.clone();
+                u["disabled"] = json!(u["disabled"] != true);
+                title = format!("Cambio de acceso · {}", s(&u, "name"));
+                changes.push(("user", u));
+            }
+            "settings" if admin => {
+                need(&v, "name")?;
+                entry["capacity"] = num(&v, "capacity", 1, 100000)?.into();
+                entry["id"] = rows(&r, "settings").next().unwrap()["id"].clone();
+                changes.push(("settings", entry));
+                title = "Configuración actualizada".into()
+            }
+            "member" | "trainer" | "plan" | "product" | "machine" | "class"
+                if admin || (desk && op == "member") || (sport && op == "class") =>
+            {
+                need(&v, "name")?;
+                if id > 0 {
+                    entry = find(&r, op, id)?.clone();
+                    entry["name"] = name.into();
+                }
+                let fields = match op {
+                    "member" => {
+                        let doc = need(&v, "doc")?;
+                        if rows(&r, "member").any(|m| {
+                            n(m, "id") != id
+                                && [doc, s(&v, "code")].iter().any(|x| {
+                                    !x.is_empty() && (*x == s(m, "doc") || *x == s(m, "code"))
+                                })
+                        }) {
+                            return Err("Documento o código ya registrado".into());
+                        }
+                        "doc phone email emergency notes trainer code"
+                    }
+                    "plan" => {
+                        num(&v, "price", 0, 1000000000)?;
+                        num(&v, "days", 1, 3650)?;
+                        num(&v, "limit", 0, 100000)?;
+                        "price days limit benefits"
+                    }
+                    "trainer" => "phone hours specialty",
+                    "machine" => "location acquired cost state next",
+                    "class" => {
+                        num(&v, "capacity", 1, 10000)?;
+                        need(&v, "date")?;
+                        "date trainer capacity"
+                    }
+                    _ => {
+                        num(&v, "price", 1, 1000000000)?;
+                        if id == 0 {
+                            entry["qty"] = 0.into()
+                        };
+                        "price cost supplier min expires"
+                    }
+                };
+                for k in fields.split_whitespace() {
+                    entry[k] = v[k].clone();
+                }
+                title = format!(
+                    "{} · {name}",
+                    match op {
+                        "member" => "Miembro",
+                        "trainer" => "Entrenador",
+                        "machine" => "Equipo",
+                        "plan" => "Plan",
+                        "product" => "Producto",
+                        _ => "Clase",
+                    }
+                );
+                changes.push((op, entry));
+            }
+            "subscribe" if desk => {
+                let m = find(&r, "member", mid)?;
+                let p = find(&r, "plan", n(&v, "plan"))?;
+                let mut start = today;
+                for a in
+                    rows(&r, "sub").filter(|a| n(a, "member") == mid && s(a, "cancel").is_empty())
+                {
+                    if !s(a, "freeze").is_empty() {
+                        return Err("Reactiva primero la membresía congelada".into());
+                    }
+                    if (n(a, "limit") == 0 || n(a, "used") < n(a, "limit"))
+                        && day(s(a, "end"))? >= start
+                    {
+                        start = day(s(a, "end"))?.succ_opt().ok_or("Fecha inválida")?;
+                    }
+                }
+                let end = start + Days::new((n(p, "days") - 1) as u64);
+                let price = n(p, "price") - num(&v, "discount", 0, n(p, "price"))?;
+                let paid = num(&v, "paid", 0, price)?;
+                changes.push(("sub",json!({"member":mid,"name":p["name"],"plan":p["id"],"price":price,"discount":v["discount"],"paid":paid,"limit":p["limit"],"used":0,"start":start.to_string(),"end":end.to_string()})));
+                if paid > 0 {
+                    changes.push(("payment", payment(paid, "Membresías", s(p, "name"))?))
+                }
+                title = format!("Membresía · {}", s(m, "name"));
+            }
+            "pay" | "cancel" | "freeze" if desk => {
+                let mut a = find(&r, "sub", id)?.clone();
+                if n(&a, "member") != mid || !s(&a, "cancel").is_empty() {
+                    return Err("Membresía inválida".into());
+                }
+                match op {
+                    "pay" => {
+                        let amount = num(&v, "amount", 1, n(&a, "price") - n(&a, "paid"))?;
+                        a["paid"] = (n(&a, "paid") + amount).into();
+                        let mut pay = payment(amount, "Membresías", s(&a, "name"))?;
+                        pay["subscription"] = id.into();
+                        changes.push(("payment", pay));
+                        title = "Abono".into()
+                    }
+                    "cancel" => {
+                        a["cancel"] = need(&v, "reason")?.into();
+                        title = format!("Cancelación · {}", s(&v, "reason"))
+                    }
+                    _ => {
+                        if rows(&r, "sub").any(|b| {
+                            n(b, "member") == mid
+                                && s(b, "cancel").is_empty()
+                                && s(b, "start") > s(&a, "end")
+                        }) {
+                            return Err("Hay una renovación posterior".into());
+                        }
+                        if s(&a, "freeze").is_empty() {
+                            if !valid(&a, &t) {
+                                return Err("Se requiere una membresía activa".into());
+                            }
+                            a["freeze"] = json!(t);
+                            title = "Congelación".into()
+                        } else {
+                            let extra = today - day(s(&a, "freeze"))?;
+                            a["end"] = (day(s(&a, "end"))? + extra).to_string().into();
+                            a["freeze"] = V::Null;
+                            title = "Reactivación".into()
+                        }
+                    }
+                }
+                title += &format!(" · {}", s(find(&r, "member", mid)?, "name"));
+                changes.insert(0, ("sub", a));
+            }
+            "access" if desk || role == "Quiosco" => {
+                let doc = need(&v, "doc")?;
+                let m = rows(&r, "member").find(|m| s(m, "doc") == doc || s(m, "code") == doc);
+                let mid = m.map_or(0, |m| n(m, "id"));
+                let label = m.map_or("Sin identificar", |m| s(m, "name"));
+                let mut status = "Denegado";
+                let mut reason = "Documento no registrado".to_string();
+                if mid > 0 {
+                    if v["exit"] == true {
+                        if inside(&r, mid) {
+                            status = "Salida";
+                            reason = "Salida registrada".into()
+                        } else {
+                            reason = "Sin entrada previa".into()
+                        }
+                    } else if inside(&r, mid) {
+                        reason = "El miembro ya está dentro".into()
+                    } else if let Some(a) =
+                        rows(&r, "sub").find(|a| n(a, "member") == mid && valid(a, &t))
+                    {
+                        let count = rows(&r, "member")
+                            .filter(|m| inside(&r, n(m, "id")))
+                            .count();
+                        if count >= n(rows(&r, "settings").next().unwrap(), "capacity") as usize {
+                            reason = "Aforo completo".into()
+                        } else {
+                            status = "Entrada";
+                            reason = format!("{} · Hasta {}", s(a, "name"), s(a, "end"));
+                            let mut a = a.clone();
+                            a["used"] = (n(&a, "used") + 1).into();
+                            changes.push(("sub", a));
+                        }
+                    } else {
+                        reason = "Sin membresía vigente".into()
+                    }
+                }
+                result = json!({"member":mid,"name":label,"status":status,"reason":reason});
+                changes.push(("access", result.clone()));
+                title = format!("{status} · {label}");
+            }
+            "open" if desk && shift.is_none() => {
+                changes.push((
+                    "shift",
+                    json!({"opening":num(&v,"opening",0,1000000000)?,"name":me["name"]}),
+                ));
+                title = "Apertura de caja".into()
+            }
+            "close" if desk => {
+                let mut sh = shift.ok_or("Caja cerrada")?.clone();
+                sh["closed"] = at.clone().into();
+                sh["expected"] = (n(&sh, "opening") + cash(&r, n(&sh, "id"))).into();
+                sh["actual"] = num(&v, "actual", 0, 1000000000000)?.into();
+                changes.push(("shift", sh));
+                title = "Cierre de caja".into()
+            }
+            "movement" if desk => {
+                let expense = v["type"] == "Egreso";
+                let amount = num(&v, "amount", 1, 1000000000)?;
+                changes.push((
+                    "payment",
+                    payment(
+                        if expense { -amount } else { amount },
+                        if expense { "Gastos" } else { "Otros" },
+                        need(&v, "name")?,
+                    )?,
+                ));
+                title = format!("Movimiento · {name}")
+            }
+            "stock" | "sale" if desk => {
+                let mut p = find(&r, "product", n(&v, "product"))?.clone();
+                let qty = num(&v, "qty", 1, 100000)?;
+                let diff = if op == "sale" || v["type"] == "Salida" {
+                    -qty
+                } else {
+                    qty
+                };
+                if n(&p, "qty") + diff < 0 {
+                    return Err("Existencias insuficientes".into());
+                }
+                if op == "sale" {
+                    if !s(&p, "expires").is_empty() && s(&p, "expires") < t.as_str() {
+                        return Err("Producto vencido".into());
+                    }
+                    let mut pay = payment(qty * n(&p, "price"), "Ventas", s(&p, "name"))?;
+                    pay["qty"] = qty.into();
+                    pay["cost"] = (qty * n(&p, "cost").clamp(0, 1000000000)).into();
+                    changes.push(("payment", pay));
+                }
+                p["qty"] = (n(&p, "qty") + diff).into();
+                title = format!(
+                    "{} · {} ({diff})",
+                    if op == "sale" { "Venta" } else { "Inventario" },
+                    s(&p, "name")
+                );
+                changes.push((
+                    "stock",
+                    json!({"product":p["id"],"qty":diff,"name":p["name"],"reason":v["reason"]}),
+                ));
+                changes.push(("product", p));
+            }
+            "reserve" if sport || desk => {
+                let c = find(&r, "class", n(&v, "class"))?;
+                let m = find(&r, "member", mid)?;
+                let reservations = rows(&r, "reserve")
+                    .filter(|a| a["class"] == c["id"] && a["cancelled"] != true)
+                    .collect::<Vec<_>>();
+                if let Some(a) = reservations.iter().find(|a| n(a, "member") == mid) {
+                    let mut b = (*a).clone();
+                    b["cancelled"] = true.into();
+                    changes.push(("reserve", b));
+                    title = "Reserva cancelada".into()
+                } else {
+                    if reservations.len() >= n(c, "capacity") as usize {
+                        return Err("Sin cupos".into());
+                    }
+                    changes.push((
+                        "reserve",
+                        json!({"class":c["id"],"member":mid,"name":c["name"],"date":c["date"]}),
+                    ));
+                    title = "Reserva".into()
+                }
+                title += &format!(" · {}", s(m, "name"));
+            }
+            "routine" if sport => {
+                find(&r, "member", mid)?;
+                changes.push((
+                    "routine",
+                    json!({"member":mid,"name":need(&v,"name")?,"details":need(&v,"details")?}),
+                ));
+                title = "Rutina asignada".into()
+            }
+            "progress" if me["physical"] == true => {
+                find(&r, "member", mid)?;
+                let kg = v["kg"]
+                    .as_f64()
+                    .filter(|x| *x > 0. && *x < 1000.)
+                    .ok_or("Peso inválido")?;
+                changes.push((
+                    "progress",
+                    json!({"member":mid,"kg":kg,"details":v["details"]}),
+                ));
+                title = "Medición registrada".into()
+            }
+            "service" if admin => {
+                let mut m = find(&r, "machine", n(&v, "machine"))?.clone();
+                m["next"] = v["next"].clone();
+                m["state"] = v["state"].clone();
+                changes.push(("service",json!({"name":m["name"],"machine":m["id"],"details":need(&v,"details")?,"cost":v["cost"]})));
+                changes.push(("machine", m));
+                title = "Mantenimiento".into()
+            }
+            _ => return Err("Operación no permitida".into()),
+        }
+
+        let mut target = 0;
+        if !title.is_empty() {
+            changes.push(("audit",json!({"name":title,"actor":if setup{name}else{s(&me,"name")},"op":op,"member":mid})))
+        }
+        for (kind, mut item) in changes {
+            if kind == "audit" {
+                item["target"] = target.into()
+            }
+            if kind == "payment" && op == "subscribe" {
+                item["subscription"] = target.into()
+            }
+            if item["at"].is_null() {
+                item["at"] = json!(at);
+            }
+            let key = n(&item, "id");
+            let key = if key > 0 {
+                sqlx::query("UPDATE records SET data=? WHERE id=? AND kind=?")
+                    .bind(item.to_string())
+                    .bind(key)
+                    .bind(kind)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(err)?;
+                r.retain(|a| n(a, "id") != key);
+                key
+            } else {
+                sqlx::query("INSERT INTO records(kind,data) VALUES(?,?)")
+                    .bind(kind)
+                    .bind(item.to_string())
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(err)?
+                    .last_insert_rowid()
+            };
+            if kind == "member" {
+                for k in ["photo", "file"] {
+                    let body = s(&v, k);
+                    if body.is_empty() {
+                        continue;
+                    }
+                    let prefix = body.split(',').next().unwrap_or("");
+                    if body.len() > 2000100
+                        || !(if k == "file" {
+                            prefix == "data:application/pdf;base64"
+                        } else {
+                            matches!(
+                                prefix,
+                                "data:image/png;base64"
+                                    | "data:image/jpeg;base64"
+                                    | "data:image/webp;base64"
+                            )
+                        })
+                    {
+                        return Err("Archivo inválido".into());
+                    }
+                    sqlx::query("INSERT OR REPLACE INTO media VALUES(?,?,?)")
+                        .bind(key)
+                        .bind(k)
+                        .bind(body)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(err)?;
+                }
+            }
+            if kind == "user" && setup {
+                uid = key
+            }
+            if target == 0 {
+                target = key
+            }
+            item["id"] = key.into();
+            item["kind"] = kind.into();
+            r.insert(0, item);
+        }
+        tx.commit().await.map_err(err)?;
+        self.user = uid;
+        if op == "backup" {
+            result = self.backup(false).await?.into()
+        }
+        let mut user = find(&r, "user", uid)?.clone();
+        user.as_object_mut().unwrap().remove("hash");
+        if user["role"] == "Quiosco" {
+            let gym = rows(&r, "settings").next();
+            return Ok(json!({"user":user,"data":{"settings":[gym]},"result":result,"today":t}));
+        }
+        let mut data = json!({});
+        for mut a in r {
+            let k = s(&a, "kind").to_owned();
+            match k.as_str() {
+                "user" | "audit" | "machine" | "service" if !admin => continue,
+                "user" => {
+                    a.as_object_mut().unwrap().remove("hash");
+                }
+                "progress" if user["physical"] != true => continue,
+                "routine" if !sport => continue,
+                "payment" | "product" | "shift" | "access" | "stock" if !desk => continue,
+                "member" => {
+                    if !desk {
+                        a = json!({"name":a["name"],"id":a["id"],"trainer":a["trainer"],"at":a["at"]});
+                    }
+                }
+                "sub" => {
+                    a["active"] = valid(&a, &t).into();
+                    if !desk {
+                        for key in ["paid", "discount", "price"] {
+                            a.as_object_mut().unwrap().remove(key);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if data[&k].is_null() {
+                data[&k] = json!([])
+            }
+            data[&k].as_array_mut().unwrap().push(a);
+        }
+        if let Some(members) = data["member"].as_array() {
+            let mut ms = members.clone();
+            for m in &mut ms {
+                m["inside"] = inside_slice(&data, n(m, "id")).into();
+            }
+            data["member"] = ms.into();
+        }
+        Ok(json!({"user":user,"data":data,"result":result,"today":t,"target":target}))
+    }
+}
+fn inside_slice(data: &V, id: i64) -> bool {
+    data["access"]
+        .as_array()
+        .and_then(|a| {
+            a.iter()
+                .find(|a| n(a, "member") == id && a["status"] != "Denegado")
+        })
+        .is_some_and(|a| a["status"] == "Entrada")
+}
+
+#[tauri::command]
+async fn execute(state: tauri::State<'_, Mutex<Gym>>, op: String, v: V) -> Result<V> {
+    state.lock().await.run(&op, v).await
+}
+
+fn main() {
+    #[cfg(debug_assertions)]
+    if std::env::args().any(|s| s == "--sandbox") {
+        use std::io::BufRead;
+        tauri::async_runtime::block_on(async {
+            let mut gym = Gym::open(None).await.unwrap();
+            for line in std::io::stdin().lock().lines().map_while(|x| x.ok()) {
+                let x: V = serde_json::from_str(&line).unwrap_or_default();
+                println!(
+                    "{}",
+                    match gym.run(s(&x, "op"), x["v"].clone()).await {
+                        Ok(v) => v,
+                        Err(e) => json!({"error":e}),
+                    }
+                );
+            }
+        });
+        return;
+    }
+    tauri::Builder::default()
+        .setup(|app| {
+            let dir = app.path().app_local_data_dir()?;
+            let mut gym = tauri::async_runtime::block_on(Gym::open(Some(dir)))
+                .map_err(std::io::Error::other)?;
+            if let Err(e) = tauri::async_runtime::block_on(gym.backup(true)) {
+                eprintln!("{e}");
+            }
+            app.manage(Mutex::new(gym));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![execute])
+        .run(tauri::generate_context!())
+        .expect("PowerGym");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn restore() {
+        let dir = std::env::temp_dir().join(format!(
+            "powergym-test-{}-{}",
+            std::process::id(),
+            Local::now().timestamp_millis()
+        ));
+        let mut g = Gym::open(Some(dir.clone())).await.unwrap();
+        let auth = json!({"name":"A","password":"credentials","gym":"Gym","capacity":10});
+        g.run("setup", auth.clone()).await.unwrap();
+        let id = g
+            .run(
+                "member",
+                json!({"name":"M","doc":"123","photo":"data:image/png;base64,AA=="}),
+            )
+            .await
+            .unwrap()["target"]
+            .clone();
+        let path = g.backup(false).await.unwrap();
+        g.db.close().await.unwrap();
+        let target = dir.join("restore");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::copy(path, target.join("powergym.sqlite")).unwrap();
+        let mut restored = Gym::open(Some(target)).await.unwrap();
+        assert!(restored.run("read", json!({})).await.unwrap()["data"].is_null());
+        restored.run("login", auth).await.unwrap();
+        assert!(restored.run("media", json!({"id":id})).await.unwrap()["photo"].is_string());
+        restored
+            .run(
+                "user",
+                json!({"name":"K","password":"credentials","role":"Quiosco"}),
+            )
+            .await
+            .unwrap();
+        let kiosk = restored
+            .run("login", json!({"name":"K","password":"credentials"}))
+            .await
+            .unwrap();
+        assert!(kiosk["data"]["member"].is_null());
+        assert!(restored.run("media", json!({"id":id})).await.is_err());
+        restored.db.close().await.unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[tokio::test]
+    async fn operations() {
+        let mut g = Gym::open(None).await.unwrap();
+        macro_rules! run {
+            ($o:expr,$v:tt) => {
+                g.run($o, json!($v)).await.unwrap()
+            };
+        }
+        let a = run!("setup",{"name":"A","password":"credentials","gym":"Gym","capacity":1});
+        assert!(a["user"]["hash"].is_null());
+        let m = run!("member",{"name":"M","doc":"1"})["target"].clone();
+        let p = run!("plan",{"name":"P","days":30,"price":100,"limit":1})["target"].clone();
+        let sub = json!({"member":m,"plan":p,"paid":50,"discount":0,"method":"Efectivo"});
+        assert!(g.run("subscribe", sub.clone()).await.is_err());
+        run!("open",{"opening":20});
+        let a = g.run("subscribe", sub.clone()).await.unwrap();
+        let id = &a["target"];
+        run!("freeze",{"id":id,"member":m});
+        assert_eq!(run!("access",{"doc":"1"})["result"]["status"], "Denegado");
+        run!("freeze",{"id":id,"member":m});
+        assert_eq!(run!("access",{"doc":"1"})["result"]["status"], "Entrada");
+        assert_eq!(run!("access",{"doc":"1"})["result"]["status"], "Denegado");
+        run!("access",{"doc":"1","exit":true});
+        assert_eq!(run!("access",{"doc":"1"})["result"]["status"], "Denegado");
+        let item = run!("product",{"name":"X","price":10})["target"].clone();
+        assert!(g
+            .run("sale", json!({"product":item,"qty":1,"method":"Efectivo"}))
+            .await
+            .is_err());
+        run!("stock",{"product":item,"qty":2});
+        run!("sale",{"product":item,"qty":1,"method":"Efectivo"});
+        let a = run!("close",{"actual":80});
+        assert_eq!(a["data"]["shift"][0]["expected"], 80);
+        run!("progress",{"member":m,"kg":70});
+        run!("user",{"name":"B","password":"credentials","role":"Recepción"});
+        run!("logout", {});
+        let b = run!("login",{"name":"B","password":"credentials"});
+        assert!(b["data"]["progress"].is_null() && b["data"]["user"].is_null());
+        assert!(g
+            .run("progress", json!({"member":m,"kg":50}))
+            .await
+            .is_err());
+    }
+}

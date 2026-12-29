@@ -1,0 +1,38 @@
+{
+  "name": "powergym",
+  "version": "0.1.0",
+  "description": "PowerGym para Windows",
+  "scripts": {
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "dev": "vite --strictPort",
+    "build": "tsc && vite build",
+    "tauri": "tauri",
+    "desktop": "tauri build --no-bundle",
+    "check:ui": "node check.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.1",
+    "@radix-ui/react-dialog": "^1.3.8",
+    "@tailwindcss/vite": "^4.3.5",
+    "@tanstack/react-table": "^8.21.3",
+    "@tauri-apps/api": "^2.13.0",
+    "lucide-react": "^1.96.0",
+    "motion": "^15.0.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "recharts": "^3.11.3",
+    "tailwindcss": "^4.3.5",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
+  },
+  "type": "module"
+}
