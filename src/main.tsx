@@ -68,6 +68,7 @@ const labels: Row = {
   limit: "Visitas máximas (0 sin límite)",
   family_limit: "Integrantes del plan familiar",
   family_members: "Documentos de familiares separados por coma",
+  promo: "Código promocional",
   benefits: "Beneficios",
   member: "Miembro",
   plan: "Plan",
@@ -450,6 +451,7 @@ function App() {
     [reduce, R] = useState(localStorage.reduce === "1"),
     [period, P] = useState("Hoy"),
     [exit, X] = useState(false),
+    [subscriptionPlan, setSubscriptionPlan] = useState(""),
     [key, K] = useState(""),
     [query, Q] = useState(""),
     [receipt, H] = useState<Row>({});
@@ -610,6 +612,7 @@ function App() {
   useEffect(() => {
     Q("");
     E("");
+    if (modal !== "subscribe") setSubscriptionPlan("");
     if (page === "access" && !modal) scan.current?.focus();
   }, [modal, page]);
   useEffect(() => {
@@ -686,16 +689,58 @@ function App() {
           </p>
         )}
         {op === "subscribe" && (
-          <p>
-            La renovación comienza al terminar el plan vigente. El pago puede
-            ser parcial. Para cobrar debes abrir caja.
-          </p>
+          <>
+            <div className="guided-intro">
+              <div className="guided-step">
+                <b>1</b>
+                <span>
+                  <strong>Selecciona el miembro</strong>
+                  <small>Busca por nombre o documento.</small>
+                </span>
+              </div>
+              <div className="guided-step">
+                <b>2</b>
+                <span>
+                  <strong>Elige el plan</strong>
+                  <small>
+                    La renovación empieza al terminar el plan actual.
+                  </small>
+                </span>
+              </div>
+              <div className="guided-step">
+                <b>3</b>
+                <span>
+                  <strong>Confirma el cobro</strong>
+                  <small>Admite pago completo o abono parcial.</small>
+                </span>
+              </div>
+            </div>
+            <div className="modal-note">
+              <I.Info /> Para registrar un pago debes tener una caja abierta. El
+              saldo pendiente se podrá abonar después desde el perfil del
+              miembro.
+            </div>
+          </>
         )}
         <div className={"fields " + (user.id ? "" : "single")}>
           {forms[op][1].split(" ").map((field) => {
             const k = field.replace("?", ""),
               optional = k !== field,
-              related = [
+              selectedPlan =
+                op === "subscribe"
+                  ? list("plan").find(
+                      (p) =>
+                        String(p.id) ===
+                        String(subscriptionPlan || base.plan || ""),
+                    )
+                  : undefined;
+            if (
+              op === "subscribe" &&
+              k === "family_members" &&
+              (!selectedPlan || Number(selectedPlan.family_limit || 1) <= 1)
+            )
+              return null;
+            const related = [
                 "member",
                 "plan",
                 "trainer",
@@ -750,7 +795,14 @@ function App() {
                     ? "Adjunto PDF"
                     : labels[k]}
                 {choices ? (
-                  <select {...props}>
+                  <select
+                    {...props}
+                    onChange={
+                      k === "plan"
+                        ? (e) => setSubscriptionPlan(e.target.value)
+                        : undefined
+                    }
+                  >
                     <option value="">
                       {related && !choices.length
                         ? "Sin registros disponibles"
@@ -769,7 +821,9 @@ function App() {
                       </option>
                     ))}
                   </select>
-                ) : ["details", "notes", "benefits"].includes(k) ? (
+                ) : ["details", "notes", "benefits", "family_members"].includes(
+                    k,
+                  ) ? (
                   <textarea {...props} />
                 ) : (
                   <input
@@ -795,6 +849,33 @@ function App() {
             );
           })}
         </div>
+        {op === "subscribe" && (
+          <div className="selection-summary">
+            <div>
+              <small>Resumen del plan</small>
+              <strong>
+                {list("plan").find(
+                  (p) =>
+                    String(p.id) ===
+                    String(subscriptionPlan || base.plan || ""),
+                )?.name || "Selecciona un plan para continuar"}
+              </strong>
+            </div>
+            <div className="summary-price">
+              <small>Precio del plan</small>
+              <strong>
+                {(() => {
+                  const p = list("plan").find(
+                    (x) =>
+                      String(x.id) ===
+                      String(subscriptionPlan || base.plan || ""),
+                  );
+                  return p ? money(p.price) : "—";
+                })()}
+              </strong>
+            </div>
+          </div>
+        )}
         {error && <p className="error">{error}</p>}
         <div className="actions">
           {user.id && (
@@ -1047,7 +1128,10 @@ function App() {
                   </div>
                   <strong>{money(p.price)}</strong>
                   <p>
-                    {p.days} días · {p.limit || "Sin límite de"} visitas · {p.family_limit > 1 ? `Hasta ${p.family_limit} integrantes` : "Individual"}
+                    {p.days} días · {p.limit || "Sin límite de"} visitas ·{" "}
+                    {p.family_limit > 1
+                      ? `Hasta ${p.family_limit} integrantes`
+                      : "Individual"}
                   </p>
                   <p>{p.benefits}</p>
                 </section>
@@ -1079,7 +1163,11 @@ function App() {
           </>
         );
       case "promo":
-        return table(list("promo"), "name code discount_kind discount_value max uses expires", edit);
+        return table(
+          list("promo"),
+          "name code discount_kind discount_value max uses expires",
+          edit,
+        );
       case "access":
         return (
           <>
@@ -1468,7 +1556,10 @@ function App() {
             {own("sub").map((a) => (
               <div key={a.id} className="panel">
                 <b>{a.name}</b> · {date(a.start)} — {date(a.end)} · {a.used}{" "}
-                visitas {a.members?.length > 1 ? `· ${a.members.length} integrantes` : ""}
+                visitas{" "}
+                {a.members?.length > 1
+                  ? `· ${a.members.length} integrantes`
+                  : ""}
                 <p>
                   Saldo {money(a.price - a.paid)}{" "}
                   {a.cancel ? " · Cancelada · " + a.cancel : ""}
@@ -1660,7 +1751,9 @@ function App() {
                     <I.ShieldCheck />
                   </i>
                   <h1>
-                    {snap.setup ? "Crea el administrador de PowerGym" : "Bienvenido de nuevo"}
+                    {snap.setup
+                      ? "Crea el administrador de PowerGym"
+                      : "Bienvenido de nuevo"}
                   </h1>
                   <p>
                     {snap.setup
