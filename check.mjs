@@ -179,12 +179,6 @@ try {
       { name: "Ahorro", code: "TEST", kind: 1, value: "10" },
     ],
     ["Entrenadores", "Nuevo entrenador", { name: "Entrenador prueba" }],
-    [
-      "Rutinas",
-      "Asignar rutina",
-      { member: 1, name: "Lunes", details: "Remo 3 x 10" },
-    ],
-    ["Progreso físico", "Registrar medición", { member: 1, kg: "75.5" }],
     ["Equipamiento", "Nuevo equipo", { name: "Bicicleta", state: 1 }],
     [
       "Equipamiento",
@@ -213,6 +207,49 @@ try {
     await submit(fields);
     await page.waitForSelector(".flow", { state: "detached" });
   }
+  await click("Cambiar tema");
+  await click("Miembros");
+  await click("Ver perfil");
+  await click("Editar");
+  await submit({ trainer: 1 });
+  await page.getByText("Perfil del miembro").waitFor();
+  await page.keyboard.press("Escape");
+  await click("Entrenadores");
+  await click("Sesión individual");
+  await submit({ member: 1, name: "Trabajo de fuerza", weeks: "2" });
+  await page.getByText("Trabajo de fuerza", { exact: true }).waitFor();
+  await shot("agenda");
+  await click("Semana siguiente");
+  await page.getByText("Trabajo de fuerza", { exact: true }).waitFor();
+  await click("Rutinas");
+  await click("Asignar rutina");
+  await page.locator("[name=member]").selectOption({ index: 1 });
+  await page.locator("[name=name]").fill("Fuerza · Bloque 1");
+  await page.getByLabel("Ejercicio 1").fill("Remo");
+  await click("Añadir ejercicio");
+  await page.getByLabel("Ejercicio 2").fill("Press");
+  await page.locator(".sport-tabs button").nth(2).click();
+  await click("Añadir ejercicio");
+  await page.getByLabel("Ejercicio 1").fill("Sentadilla");
+  await page.locator(".sport-tabs button").first().click();
+  await shot("routine");
+  await page.locator(".routine-editor .primary").click();
+  await page.getByText("Sentadilla", { exact: true }).waitFor();
+  await shot("workout");
+  await click("Crear versión");
+  await page.locator("[name=name]").fill("Fuerza · Bloque 2");
+  await page.locator(".routine-editor .primary").click();
+  await page.getByText("Fuerza · Bloque 2", { exact: true }).last().waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByText("Fuerza · Bloque 1", { exact: true }).waitFor();
+  await click("Progreso físico");
+  await click("Registrar medición");
+  await submit({ member: 1, kg: "75.5", waist: "84", measured: "2025-01-01" });
+  await click("Registrar medición");
+  await submit({ waist: "81.5" });
+  await page.getByLabel("Medida del gráfico").selectOption("waist");
+  await page.getByText("-2,5 cm", { exact: true }).waitFor();
+  await shot("progress");
   await click("Notificaciones");
   await page.locator(".notice").filter({ hasText: "Miembro prueba" }).click();
   await page.getByText("Perfil del miembro").waitFor();
@@ -226,7 +263,22 @@ try {
   await page.keyboard.press("Escape");
   await click("Usuarios y roles");
   await click("Nuevo usuario");
+  await page.locator("[name=role]").selectOption("Entrenador");
+  await page.locator("[name=physical]").check();
+  await submit({ name: "Coach", password: "sample-only", trainer: 1 });
+  await click("Editar vínculo");
+  if (!(await page.locator("[name=physical]").isChecked()))
+    throw Error("Permiso perdido");
+  await submit({ trainer: 1 });
+  await click("Nuevo usuario");
   await submit({ name: "Terminal", password: "sample-only", role: 1 });
+  await click("Cerrar sesión");
+  await submit({ name: "Coach", password: "sample-only" });
+  await click("Entrenadores");
+  await page.getByText("Trabajo de fuerza", { exact: true }).waitFor();
+  await click("Progreso físico");
+  await click("Ver evolución");
+  await page.getByLabel("Medida del gráfico").waitFor();
   await click("Cerrar sesión");
   await submit({ name: "Terminal", password: "sample-only" });
   await page.waitForSelector("text=Autoservicio");

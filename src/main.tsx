@@ -1,3 +1,11 @@
+import {
+  Agenda,
+  Evolution,
+  Workout,
+  RoutineEditor,
+  measures,
+  measured,
+} from "./Sports";
 import { Checkout } from "./Checkout";
 import { GuidedForm } from "./GuidedForm";
 import { AccessCard } from "./AccessCard";
@@ -24,8 +32,6 @@ import {
   YAxis,
   Tooltip,
   CartesianGrid,
-  LineChart,
-  Line,
 } from "recharts";
 import * as I from "lucide-react";
 import "@fontsource-variable/inter/index.css";
@@ -98,7 +104,12 @@ const labels: Row = {
   hours: "Horario",
   specialty: "Especialidad",
   details: "Detalle",
-  kg: "Peso (kg)",
+  ...measures,
+  measured: "Fecha de medición",
+  duration: "Duración (min)",
+  weeks: "Semanas (incluida la primera)",
+  waiting: "En espera",
+  author: "Asignada por",
   date: "Fecha y hora",
   capacity: "Capacidad",
   class: "Clase",
@@ -159,14 +170,19 @@ const forms: Record<string, [string, string]> = {
     "product type qty reason number lot? cost expires? supplier_id? method?",
   ],
   trainer: ["Nuevo entrenador", "name phone? hours? specialty?"],
-  routine: ["Asignar rutina", "member name details"],
-  progress: ["Registrar medición", "member kg details?"],
-  class: ["Nueva clase", "name trainer? date capacity"],
+  routine: ["Asignar rutina", ""],
+  link: ["Vincular entrenador", "trainer physical?"],
+  session: ["Sesión individual", "member name date duration weeks"],
+  progress: [
+    "Registrar medición",
+    "member measured kg? height? fat? waist? hip? chest? arm? thigh? details?",
+  ],
+  class: ["Nueva clase", "name trainer? date capacity duration weeks"],
   reserve: ["Gestionar reserva", "class member"],
   machine: ["Nuevo equipo", "name location? acquired? cost state next?"],
   service: ["Registrar mantenimiento", "machine state cost next? details"],
   settings: ["Editar configuración", "capacity renew_days idle_days"],
-  user: ["Nuevo usuario", "name password role physical?"],
+  user: ["Nuevo usuario", "name password role trainer physical?"],
 };
 const opts: Row = {
   role: ["Quiosco", "Recepción", "Entrenador", "Administrador"],
@@ -262,7 +278,7 @@ function Table({
         )
           return money(a);
         if (
-          "at date next acquired start end closed expires"
+          "at date next acquired start end closed expires measured"
             .split(" ")
             .includes(k)
         )
@@ -280,7 +296,12 @@ function Table({
                   "Sin plan",
                 ].includes(a)
                   ? "red"
-                  : ["Congelada", "Programada", "En mantenimiento"].includes(a)
+                  : [
+                        "Congelada",
+                        "Programada",
+                        "En mantenimiento",
+                        "En espera",
+                      ].includes(a)
                     ? "orange"
                     : "")
               }
@@ -469,6 +490,7 @@ function App() {
     [exit, X] = useState(false),
     [key, K] = useState(""),
     [query, Q] = useState(""),
+    [pupil, selectPupil] = useState(0),
     [receipt, H] = useState<Row>({});
   const lock = useRef(false),
     timer = useRef(0),
@@ -610,6 +632,7 @@ function App() {
       const res = await request(op, v);
       set(res);
       if (!res.user) {
+        selectPupil(0);
         go("home");
         if (op === "login" || op === "setup") throw "No se pudo iniciar sesión";
         return;
@@ -635,7 +658,13 @@ function App() {
             scan.current?.focus();
           }
         }, 2800);
+      } else if (op === "routine") {
+        show(
+          "workout",
+          res.data.routine.find((x: Row) => x.id === res.target),
+        );
       } else if (op !== "read") {
+        if (op === "progress") selectPupil(v.member);
         show();
         const pay = res.data.payment?.[0];
         if (
@@ -709,7 +738,14 @@ function App() {
     </button>
   );
   function form(op: string) {
-    const base = op === "settings" ? gym : item;
+    const base =
+      op === "settings"
+        ? gym
+        : op === "class" && !admin
+          ? { ...item, trainer: user.trainer }
+          : op === "progress"
+            ? { member: pupil, ...item }
+            : item;
     async function submit(e: React.FormEvent<HTMLFormElement>) {
       e.preventDefault();
       const v: Row = { id: base.id, member: base.member };
@@ -733,7 +769,8 @@ function App() {
             f.onload = () => resolve(f.result);
             f.readAsDataURL(x);
           });
-        } else v[k] = numbers.includes(k) ? Number(x) : x;
+        } else if (x !== "" || !(k in measures))
+          v[k] = numbers.includes(k) ? Number(x) : x;
       }
       if (
         op === "product" &&
@@ -744,11 +781,16 @@ function App() {
         delete v.supplier_id;
         v.supplier = base.supplier;
       }
+      if (op === "reserve")
+        v.cancel = list("reserve").some(
+          (r) => r.class === v.class && r.member === v.member && !r.cancelled,
+        );
+      if (op === "session") v.trainer = base.trainer;
       v.physical = v.physical === "on";
       run(op, v);
     }
     const numbers =
-      "supplier_id number price days limit family_limit discount paid amount opening actual cost min qty kg capacity renew_days idle_days member plan trainer product machine class value max".split(
+      "duration weeks height fat waist hip chest arm thigh supplier_id number price days limit family_limit discount paid amount opening actual cost min qty kg capacity renew_days idle_days member plan trainer product machine class value max".split(
         " ",
       );
     if (user.id)
@@ -1034,6 +1076,13 @@ function App() {
         <I.Receipt />
       </button>
     );
+    if (user.role === "Entrenador" && !user.trainer)
+      return (
+        <section className="panel">
+          Tu cuenta necesita una ficha de entrenador. El administrador puede
+          vincularla en Usuarios y roles.
+        </section>
+      );
     switch (page) {
       case "home":
         return dashboard();
@@ -1308,37 +1357,116 @@ function App() {
           </>
         );
       case "trainer":
-        return table(
-          list("trainer"),
-          "name phone hours specialty",
-          admin ? edit : null,
+        return (
+          <>
+            <Agenda
+              list={list}
+              members={members}
+              show={show}
+              today={today}
+              physical={user.physical}
+            />
+            {admin && (
+              <>
+                <h2>Equipo deportivo</h2>
+                {table(list("trainer"), "name phone hours specialty", edit)}
+              </>
+            )}
+          </>
         );
       case "routine":
-        return table(joined("routine"), "at member name details");
-      case "progress":
-        return table(joined("progress"), "at member kg details", (x: Row) =>
-          btn(
-            "profile",
-            "Ver evolución",
-            get("member", get("progress", x.id).member),
-          ),
+        return table(
+          joined("routine").map((x) => ({
+            ...x,
+            details: x.exercises
+              ? x.exercises.length +
+                " ejercicios · " +
+                new Set(x.exercises.map((e: Row) => e.weekday)).size +
+                " días"
+              : "Texto libre",
+          })),
+          "at member name details author",
+          (x: Row) => btn("workout", "Ver rutina", get("routine", x.id)),
         );
+      case "progress": {
+        const selected = members.find((m) => m.id === pupil);
+        const records = list("progress")
+          .filter((x) => !selected || x.member === selected.id)
+          .map((x) => ({
+            ...x,
+            measured: measured(x),
+            at: measured(x),
+            member: get("member", x.member).name,
+          }))
+          .sort((a, b) => b.measured.localeCompare(a.measured));
+        return (
+          <>
+            <label className="student-filter">
+              Historial del alumno
+              <select
+                value={selected?.id || ""}
+                onChange={(e) => selectPupil(+e.target.value)}
+              >
+                <option value="">Todos los alumnos</option>
+                {members.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} · #{m.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {selected && <Evolution records={records} />}
+            <Table
+              key={"measure" + pupil}
+              rows={records}
+              cols={
+                (selected ? "" : "member ") +
+                "measured kg height fat waist hip chest arm thigh details"
+              }
+              actions={
+                selected
+                  ? undefined
+                  : (x: Row) => (
+                      <button
+                        className="btn"
+                        onClick={() =>
+                          selectPupil(get("progress", x.id).member)
+                        }
+                      >
+                        Ver evolución
+                      </button>
+                    )
+              }
+            />
+          </>
+        );
+      }
       case "class":
         return (
           <>
             {table(
-              joined("class").map((x) => ({
-                ...x,
-                occupancy: list("reserve").filter(
-                  (a) => !a.cancelled && a.class === x.id,
-                ).length,
-              })),
-              "name date trainer occupancy capacity",
+              joined("class")
+                .filter((x) => !x.cancelled)
+                .sort((a, b) => a.date.localeCompare(b.date))
+                .map((x) => ({ ...x, duration: x.duration || 60 })),
+              "name date trainer duration occupancy capacity waiting",
+              sport
+                ? (x: Row) =>
+                    btn("cancel_event", "Cancelar sesión", {
+                      ...x,
+                      event: "class",
+                    })
+                : null,
             )}
-            <h2>Reservas vigentes</h2>
+            <h2>Reservas y lista de espera</h2>
             {table(
-              joined("reserve").filter((x) => !x.cancelled),
-              "name date member",
+              joined("reserve")
+                .filter((x) => !x.cancelled)
+                .map((x) => ({
+                  ...x,
+                  status: x.waiting ? "En espera" : "Confirmada",
+                })),
+              "name date member status",
             )}
           </>
         );
@@ -1346,18 +1474,30 @@ function App() {
         return table(
           list("user").map((x) => ({
             ...x,
+            trainer: get("trainer", x.trainer).name,
             status: x.disabled ? "Deshabilitado" : "Activo",
-            physical: x.physical ? "Sí" : "No",
+            physical:
+              x.physical && ["Administrador", "Entrenador"].includes(x.role)
+                ? "Sí"
+                : "No",
           })),
-          "name role physical status",
+          "name role trainer physical status",
           (x: Row) =>
             x.id !== user.id && (
-              <button
-                className="btn"
-                onClick={() => run("toggle", { id: x.id })}
-              >
-                {x.disabled ? "Habilitar" : "Deshabilitar"}
-              </button>
+              <div className="flex gap-2">
+                {x.role === "Entrenador" &&
+                  btn(
+                    "link",
+                    x.trainer ? "Editar vínculo" : "Vincular",
+                    get("user", x.id),
+                  )}
+                <button
+                  className="btn"
+                  onClick={() => run("toggle", { id: x.id })}
+                >
+                  {x.disabled ? "Habilitar" : "Deshabilitar"}
+                </button>
+              </div>
             ),
         );
       case "audit":
@@ -1697,31 +1837,76 @@ function App() {
         {sport && (
           <>
             <h2>Rutinas</h2>
-            <Table compact rows={own("routine")} cols="name details" />
+            <Table
+              compact
+              rows={own("routine")}
+              cols="at name author"
+              actions={(x: Row) => btn("workout", "Ver rutina", x)}
+            />
           </>
         )}
         {user.physical && (
           <>
-            <h2>Progreso físico</h2>
-            {own("progress").length > 1 && (
-              <div className="graph">
-                <ResponsiveContainer>
-                  <LineChart data={own("progress").reverse()}>
-                    <XAxis dataKey="at" tickFormatter={date} />
-                    <YAxis domain={["auto", "auto"]} />
-                    <Line dataKey="kg" stroke="var(--green)" strokeWidth={3} />
-                    <Tooltip />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-            <Table compact rows={own("progress")} cols="at kg details" />
+            <Evolution records={own("progress")} />
+            <Table
+              compact
+              rows={own("progress").map((x) => ({
+                ...x,
+                measured: measured(x),
+              }))}
+              cols="measured kg height fat waist hip chest arm thigh details"
+            />
           </>
         )}
       </div>
     );
   }
   function dialog() {
+    if (modal === "routine")
+      return (
+        <RoutineEditor
+          base={item}
+          members={members}
+          history={list("routine")}
+          run={run}
+          busy={busy}
+          close={() => show()}
+          error={error}
+        />
+      );
+    if (modal === "workout")
+      return (
+        <Workout item={item} member={get("member", item.member)} show={show} />
+      );
+    if (modal === "cancel_event")
+      return (
+        <div className="stack">
+          <p>
+            {item.name} · {date(item.date)}
+          </p>
+          <p>
+            Se cancelará solo esta sesión
+            {item.event === "class"
+              ? " junto con sus reservas y lista de espera"
+              : ""}
+            . El historial se conservará.
+          </p>
+          <div className="row">
+            <button className="btn" onClick={() => show()}>
+              Volver
+            </button>
+            <button
+              className="btn danger"
+              disabled={busy}
+              onClick={() =>
+                run("cancel_event", { event: item.event, id: item.id })
+              }
+            >
+              Confirmar cancelación
+            </button>
+          </div>
+        </div>
+      );
     if (modal === "sale" || modal === "refund")
       return (
         <Checkout
@@ -1891,6 +2076,8 @@ function App() {
   }
   const title: Row = {
     profile: "Perfil del miembro",
+    workout: "Rutina semanal",
+    cancel_event: "Cancelar sesión",
     card: "Carné de acceso",
     search: "Búsqueda rápida",
     alerts: "Notificaciones",
@@ -2037,8 +2224,11 @@ function App() {
                     </small>
                   </div>
                   <div className="flex gap-3">
-                    {secondary[page] && btn(secondary[page])}
+                    {secondary[page] &&
+                      (admin || user.trainer || user.role !== "Entrenador") &&
+                      btn(secondary[page])}
                     {action &&
+                      (user.role !== "Entrenador" || !!user.trainer) &&
                       btn(
                         action,
                         undefined,
@@ -2062,7 +2252,7 @@ function App() {
                 aria-describedby={undefined}
                 className={
                   "modal " +
-                  (["profile", "sale", "refund"].includes(modal)
+                  (["profile", "sale", "refund", "workout"].includes(modal)
                     ? "big"
                     : forms[modal]
                       ? "guided-modal"

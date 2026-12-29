@@ -13,10 +13,10 @@ La aplicación está diseñada para una sede, un equipo Windows y una base SQLit
 | Caja | Apertura, movimientos, medios de pago, arqueo, diferencias, historial y reversión administrativa de ingresos o egresos manuales | Validar cierres con operaciones reales. Las ventas se corrigen mediante devolución. |
 | Ventas | Carrito con búsqueda, cobro, cambio, comprobante con detalle por lote, devoluciones totales o parciales y destino de las unidades | Los comprobantes antiguos sin detalle no admiten devolución automática. Falta validar impresoras físicas. |
 | Inventario | Directorio de proveedores, saldos por lote, vencimientos, costos por entrada, compras desde caja, mínimos y ajustes. Primero salen los lotes vigentes más próximos a vencer. | Los saldos anteriores se agrupan en un lote inicial. Los ajustes manuales no calculan pérdidas. |
-| Entrenadores | Contacto, horario, especialidad y asignación desde el miembro | Falta una vista de alumnos y agenda por entrenador. |
-| Rutinas | Asignación e historial de instrucciones por miembro | Series, repeticiones y días se escriben en texto libre. Falta el editor estructurado de ejercicios. |
-| Progreso físico | Registro opcional de peso, notas, historial y gráfica. Permiso específico por cuenta | El permiso cubre todos los miembros. Falta limitar por entrenador asignado y permitir otras medidas. |
-| Clases | Horario, entrenador, capacidad, reservas y cancelaciones | Sesiones individuales. Recurrencia y listas de espera serían mejoras adicionales. |
+| Entrenadores | Ficha, especialidad, alumnos, agenda semanal de clases y sesiones individuales, detección de cruces y cancelación por fecha | La disponibilidad laboral es texto de referencia. No bloquea horas fuera del turno. |
+| Rutinas | Editor por día, ejercicios reordenables, series, repeticiones, carga, descansos, notas, versiones e impresión | Las rutinas anteriores en texto se consultan e imprimen sin conversión. |
+| Progreso físico | Ocho medidas opcionales, historial por alumno, gráfica y variación por medida. Acceso limitado por rol, permiso y asignación | La protección de los archivos y copias en disco sigue pendiente. |
+| Clases | Sesiones semanales, cupos, reservas, cancelación y lista de espera con promoción automática | Hasta 12 semanas por serie. Los cambios de cupo no envían mensajes externos. |
 | Equipamiento | Compra, costo, ubicación, estado, registro de intervención, próxima fecha y alerta | Separar preventivos y reparaciones en categorías y programar revisiones repetitivas. |
 | Finanzas | Ventas netas, compras, costo de ventas, margen de productos, gastos, ingresos, flujo neto y utilidad estimada del mes | Depende de la calidad de los costos y gastos registrados. No incluye impuestos ni depreciación automática. |
 | Reportes | Ingresos por plan, asistencia, mapa de calor, inactividad, vencimientos, estimación de renovaciones y CSV | Ampliar períodos comparables y validar la estimación con histórico real. |
@@ -30,7 +30,7 @@ La aplicación está diseñada para una sede, un equipo Windows y una base SQLit
 2. **Núcleo operativo.** Están disponibles los flujos habituales de miembros, membresías y acceso. Conviene probar una jornada completa en recepción, con desconexiones del lector y corrección de salidas olvidadas.
 3. **Área comercial.** La fase 7 cubre ventas, devoluciones, lotes, proveedores, cálculo de utilidad y reversiones de caja. Los documentos actuales son comprobantes internos.
 4. **Administración.** Completar permisos y trazabilidad. Las copias automáticas se intentan al primer arranque de cada día, en el mismo disco. Las bases y respaldos contienen datos personales sin cifrado de archivo.
-5. **Deporte.** Convertir rutinas y horarios en datos estructurados y restringir las mediciones al personal que corresponda.
+5. **Deporte.** La fase 8 cubre la agenda, las rutinas semanales, el historial de mediciones y la vinculación de cuentas a fichas deportivas. La siguiente prioridad es reforzar permisos, auditoría y recuperación de información.
 6. **Funciones avanzadas.** Funciona sin internet. Hay carnés QR, detección de inactividad, recordatorios internos, mapa de calor y estimación estadística agregada. Faltan fidelización con puntos, recompensas y referidos, y gestión multisucursal. Los avisos externos requieren elegir un canal. La huella y el torniquete requieren conocer el hardware. Para varios equipos simultáneos queda diseñar el servicio central con PostgreSQL y la sincronización local.
 
 ## Antes del uso comercial

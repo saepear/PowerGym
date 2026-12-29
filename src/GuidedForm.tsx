@@ -164,27 +164,34 @@ const guides: Record<string, Guide> = {
     ],
     action: "Registrar entrenador",
   },
-  routine: {
+  link: {
     steps: [
       [
-        "member",
-        "Miembro y rutina",
-        "Elige a quién se asigna este entrenamiento.",
-      ],
-      [
-        "details",
-        "Ejercicios",
-        "Escribe una línea por ejercicio con series y repeticiones.",
+        "trainer",
+        "Ficha y permisos",
+        "La cuenta solo verá los alumnos asignados a esta ficha.",
       ],
     ],
-    action: "Asignar rutina",
+    action: "Guardar vínculo",
+  },
+  session: {
+    steps: [
+      ["member", "Alumno y actividad", "Selecciona a quién vas a entrenar."],
+      ["date", "Horario", "Indica el inicio y la duración de cada sesión."],
+    ],
+    action: "Programar sesión",
   },
   progress: {
     steps: [
       [
         "member",
-        "Medición de hoy",
-        "La medición se añade al historial. Solo usuarios con permiso de progreso físico podrán verla.",
+        "Alumno y fecha",
+        "Registra una o varias medidas. Deja en blanco las que no hayas tomado.",
+      ],
+      [
+        "kg",
+        "Medidas opcionales",
+        "Solo el personal autorizado podrá consultar este historial.",
       ],
     ],
     action: "Guardar medición",
@@ -263,7 +270,8 @@ const guides: Record<string, Guide> = {
 const roleHelp: Row = {
   Administrador: "Administra el gimnasio, las finanzas y las cuentas.",
   Recepción: "Gestiona miembros, accesos, caja, ventas, inventario y reservas.",
-  Entrenador: "Consulta miembros y gestiona rutinas, clases y reservas.",
+  Entrenador:
+    "Vincula una ficha de Entrenadores para gestionar solo sus alumnos y su agenda.",
   Quiosco: "Solo permite registrar entradas y salidas.",
 };
 const hints: Row = {
@@ -271,7 +279,6 @@ const hints: Row = {
   emergency: "Nombre y teléfono",
   hours: "Lunes a viernes, 6 a 14 h",
   specialty: "Fuerza, movilidad…",
-  routine: "Press de banca · 4 series de 10\nRemo · 3 series de 12",
   reason: "Describe el motivo",
   family_members: "Documentos separados por comas",
   password: "Mínimo 10 caracteres",
@@ -302,10 +309,7 @@ const names: Row = {
     paid: "Pago de hoy ($)",
   },
   movement: { name: "Concepto" },
-  routine: {
-    name: "Nombre o día",
-    details: "Ejercicios, series y repeticiones",
-  },
+  session: { name: "Actividad" },
   stock: { method: "Pago de compra", cost: "Costo por unidad ($)" },
   product: { price: "Precio de venta ($)", cost: "Costo unitario ($)" },
   user: { name: "Usuario" },
@@ -352,6 +356,9 @@ export function GuidedForm({
     edit = base.kind === op;
   const [values, setValues] = useState<Row>(() => ({
     qty: 1,
+    duration: 60,
+    weeks: 1,
+    measured: today,
     limit: 0,
     family_limit: 1,
     min: 0,
@@ -481,7 +488,7 @@ export function GuidedForm({
     danger = booked.some((r) => r.member === member?.id);
     add(
       "Cupos libres",
-      String(session.capacity - booked.length) + " de " + session.capacity,
+      String(session.capacity - session.occupancy) + " de " + session.capacity,
     );
     add(
       "Reserva",
@@ -490,10 +497,22 @@ export function GuidedForm({
     if (danger) {
       action = "Cancelar reserva";
       note = "Este miembro ya tiene un cupo. Si confirmas, quedará libre.";
-    } else if (booked.length >= session.capacity)
-      warning =
-        "Clase llena. Puedes seleccionar a un asistente para cancelar su reserva.";
+    } else if (session.occupancy >= session.capacity) {
+      action = "Unirse a la lista de espera";
+      note =
+        "Clase llena. Los cupos se reasignan por orden de inscripción. En espera · " +
+        session.waiting;
+    }
   }
+  if (op === "session" || op === "class") {
+    const trainer = picked("trainer");
+    note =
+      (trainer?.hours
+        ? "Horario de referencia · " + trainer.hours + ". "
+        : "") +
+      "Una semana crea una sesión. Elige hasta 12 para repetir el mismo día y hora.";
+  }
+  if (op === "link") note = "Cuenta · " + base.name;
   if (op === "user") note = roleHelp[values.role] || "";
   if (cashRequired && !shift)
     warning = "Abre un turno en Caja antes de registrar un cobro o movimiento.";
@@ -542,7 +561,11 @@ export function GuidedForm({
                   ) && values.type !== "Entrada")) ||
             (k === "family_members" && !family) ||
             (op === "subscribe" && k === "method" && !Number(values.paid)) ||
-            (k === "physical" && values.role === "Quiosco")
+            (op === "user" &&
+              k === "trainer" &&
+              values.role !== "Entrenador") ||
+            (k === "physical" &&
+              !["Administrador", "Entrenador"].includes(values.role))
           )
             return null;
           const related = [
@@ -567,7 +590,13 @@ export function GuidedForm({
                       (b.expires || "Sin vencimiento"),
                   }))
                 : related
-                  ? list(k)
+                  ? list(k).filter((x) =>
+                      k === "class"
+                        ? !x.cancelled
+                        : k === "member" && op === "session"
+                          ? x.trainer === base.trainer
+                          : true,
+                    )
                   : k === "type"
                     ? op === "stock"
                       ? ["Entrada", "Salida"]
@@ -580,7 +609,7 @@ export function GuidedForm({
                 ? "file"
                 : numbers.includes(k)
                   ? "number"
-                  : ["expires", "acquired", "next"].includes(k)
+                  : ["expires", "acquired", "next", "measured"].includes(k)
                     ? "date"
                     : k === "date"
                       ? "datetime-local"
@@ -596,6 +625,7 @@ export function GuidedForm({
           const props = {
             name: k,
             required: !optional,
+            defaultChecked: k === "physical" ? !!base.physical : undefined,
             value:
               type === "file" || type === "checkbox"
                 ? undefined
@@ -695,7 +725,7 @@ export function GuidedForm({
                 op === "cancel" ? (
                 <textarea
                   {...props}
-                  rows={op === "routine" ? 4 : 2}
+                  rows={2}
                   placeholder={k === "details" ? hints[op] : hints[k]}
                 />
               ) : (
@@ -703,33 +733,44 @@ export function GuidedForm({
                   {...props}
                   type={type}
                   min={
-                    type === "number"
-                      ? [
-                          "days",
-                          "family_limit",
-                          "qty",
-                          "amount",
-                          "capacity",
-                          "renew_days",
-                          "idle_days",
-                          "value",
-                        ].includes(k)
-                        ? 1
-                        : 0
-                      : undefined
+                    k === "duration"
+                      ? 5
+                      : type === "number"
+                        ? [
+                            "weeks",
+                            "days",
+                            "family_limit",
+                            "qty",
+                            "amount",
+                            "capacity",
+                            "renew_days",
+                            "idle_days",
+                            "value",
+                          ].includes(k)
+                          ? 1
+                          : 0
+                        : undefined
                   }
                   max={
-                    ["renew_days", "idle_days"].includes(k)
-                      ? 365
-                      : k === "family_limit"
-                        ? 12
-                        : k === "value" && values.kind === "Porcentaje"
-                          ? 100
-                          : k === "discount"
-                            ? plan?.price
-                            : undefined
+                    k === "measured"
+                      ? today
+                      : k === "duration"
+                        ? 480
+                        : k === "weeks"
+                          ? 12
+                          : k === "fat"
+                            ? 100
+                            : ["renew_days", "idle_days"].includes(k)
+                              ? 365
+                              : k === "family_limit"
+                                ? 12
+                                : k === "value" && values.kind === "Porcentaje"
+                                  ? 100
+                                  : k === "discount"
+                                    ? plan?.price
+                                    : undefined
                   }
-                  step={k === "kg" ? 0.1 : undefined}
+                  step={op === "progress" ? 0.1 : undefined}
                   minLength={k === "password" ? 10 : undefined}
                   placeholder={
                     k === "code" && op === "promo" ? "Código único" : hints[k]

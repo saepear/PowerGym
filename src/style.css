@@ -63,6 +63,198 @@ a,
 .brand span {
   color: var(--green);
 }
+.modal.guided-modal:has(.routine-editor) {
+  width: min(880px, 95%);
+}
+.routine-editor {
+  display: grid;
+  gap: 14px;
+}
+.routine-editor .actions {
+  margin-top: 0;
+}
+.routine-editor label,
+.student-filter,
+.exercise label {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 550;
+  min-width: 0;
+}
+.routine-editor .fields label {
+  display: flex;
+}
+.routine-editor input,
+.routine-editor select {
+  width: 100%;
+}
+.exercise {
+  border: 1px solid var(--line);
+  background: var(--side);
+  border-radius: 12px;
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+  align-items: center;
+  grid-template-columns: minmax(130px, 2.4fr) repeat(4, minmax(71px, 1fr));
+}
+.exercise input {
+  padding: 9px;
+}
+.exercise > input {
+  grid-column: 1/-2;
+}
+.exercise > div {
+  justify-content: center;
+}
+.exercise button svg {
+  width: 17px;
+}
+.sport-tabs {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+.sport-tabs button {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  gap: 8px;
+  justify-content: center;
+  border-radius: 9px;
+  padding: 12px 2px;
+  flex-wrap: wrap;
+}
+.sport-tabs span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.sport-tabs button[aria-pressed="true"] {
+  background: var(--tint);
+  border-color: var(--green);
+  color: var(--green);
+}
+.sport-tabs button:hover {
+  border-color: var(--green);
+}
+.agenda h2,
+.evolution h3 {
+  font-size: 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 650;
+  margin: 0;
+}
+.agenda h2 svg,
+.evolution h3 svg {
+  color: var(--green);
+  width: 19px;
+}
+.agenda .row {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.agenda-tools {
+  margin: 14px 0;
+}
+.agenda p {
+  color: var(--muted);
+  padding: 12px 0;
+  text-align: center;
+  margin: 10px 0 0;
+}
+.slot {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.slot > div {
+  flex: 1;
+  min-width: 150px;
+  overflow-wrap: anywhere;
+}
+.slot > b {
+  color: var(--green);
+  background: var(--tint);
+  border-radius: 8px;
+  padding: 10px;
+}
+.slot small {
+  margin: 4px 0 0;
+}
+.workout h3 {
+  color: var(--green);
+  font-weight: 650;
+  margin-bottom: 8px;
+}
+.workout table {
+  min-width: 0;
+  width: 100%;
+  table-layout: fixed;
+}
+.workout td,
+.workout th {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 10px;
+}
+.workout td:first-child,
+.workout th:first-child {
+  width: 42%;
+}
+.workout small {
+  display: block;
+  margin-top: 5px;
+}
+.evolution .selection-summary {
+  background: var(--tint);
+  margin: 14px 0;
+}
+.evolution .selection-summary strong {
+  font-size: 19px;
+}
+.student-filter {
+  max-width: 370px;
+}
+@media (max-width: 750px) {
+  .exercise {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .exercise label:first-child {
+    grid-column: 1/-1;
+  }
+  .exercise > div {
+    gap: 3px;
+  }
+  .sport-tabs button {
+    flex-direction: column;
+    gap: 3px;
+  }
+}
+@media print {
+  .modal:has(.workout),
+  .app:has(.workout),
+  .workspace:has(.workout) {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    display: block;
+  }
+  .workout,
+  .workout * {
+    color: black !important;
+    background: white !important;
+  }
+  .workout section {
+    break-inside: avoid;
+  }
+}
 .modal:has(.checkout) {
   width: min(960px, 95%);
   padding: 22px;

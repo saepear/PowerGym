@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod commerce;
+mod sports;
+#[cfg(test)]
+mod sports_tests;
 use argon2::{
     password_hash::{
         rand_core::{OsRng, RngCore},
@@ -271,7 +274,11 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                     .hash_password(pass.as_bytes(), &SaltString::generate(&mut OsRng))
                     .map_err(err)?
                     .to_string();
-                changes.push(("user",json!({"name":name,"hash":hash,"role":role,"physical":setup||v["physical"]==true})));
+                let mut account = json!({"name":name,"hash":hash,"role":role,"physical":setup||(role=="Administrador"&&v["physical"]==true)});
+                if role == "Entrenador" {
+                    sports::link(&r, &mut account, &v)?;
+                }
+                changes.push(("user", account));
                 if setup {
                     changes.push((
                         "settings",
@@ -279,6 +286,19 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                     ));
                 }
                 title = format!("Alta de usuario · {name}");
+            }
+            "link" if admin => {
+                let mut account = find(&r, "user", id)?.clone();
+                if account["role"] != "Entrenador" {
+                    return Err("Selecciona una cuenta de entrenador".into());
+                }
+                sports::link(&r, &mut account, &v)?;
+                title = format!(
+                    "Vínculo deportivo · {} · ficha #{}",
+                    s(&account, "name"),
+                    n(&account, "trainer")
+                );
+                changes.push(("user", account));
             }
             "toggle" if admin && id != uid => {
                 let mut u = find(&r, "user", id)?.clone();
@@ -333,9 +353,8 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 title += &format!(" · {}", s(&member, "name"));
                 changes.push(("member", member));
             }
-            "member" | "trainer" | "plan" | "product" | "supplier" | "machine" | "class"
-            | "promo"
-                if admin || (desk && op == "member") || (sport && op == "class") =>
+            "member" | "trainer" | "plan" | "product" | "supplier" | "machine" | "promo"
+                if admin || (desk && op == "member") =>
             {
                 need(&v, "name")?;
                 if id > 0 {
@@ -362,6 +381,9 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                                 })
                         }) {
                             return Err("Documento o código ya registrado".into());
+                        }
+                        if n(&v, "trainer") != 0 {
+                            find(&r, "trainer", n(&v, "trainer"))?;
                         }
                         "doc phone email emergency notes trainer code"
                     }
@@ -417,11 +439,6 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                     }
                     "trainer" => "phone hours specialty",
                     "machine" => "location acquired cost state next",
-                    "class" => {
-                        num(&v, "capacity", 1, 10000)?;
-                        need(&v, "date")?;
-                        "date trainer capacity"
-                    }
                     _ => {
                         num(&v, "price", 1, 1000000000)?;
                         if id == 0 {
@@ -686,47 +703,94 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 p["reversal_of"] = id.into();
                 changes.push(("payment", p));
             }
+            "session" | "class" if sport => {
+                let events = sports::schedule(&r, &v, &me, op == "session")?;
+                title = format!("Agenda · {name} · {} sesión(es)", events.len());
+                for event in events {
+                    changes.push((op, event));
+                }
+            }
+            "cancel_event" if sport => {
+                let kind = match s(&v, "event") {
+                    "class" => "class",
+                    "session" => "session",
+                    _ => return Err("Tipo de sesión inválido".into()),
+                };
+                let mut event = find(&r, kind, id)?.clone();
+                if !sports::coach_access(&me, n(&event, "trainer")) || event["cancelled"] == true {
+                    return Err("Sesión no disponible".into());
+                }
+                event["cancelled"] = true.into();
+                title = format!("Sesión cancelada · {}", s(&event, "name"));
+                changes.push((kind, event));
+                if kind == "class" {
+                    for b in rows(&r, "reserve")
+                        .filter(|b| n(b, "class") == id && b["cancelled"] != true)
+                    {
+                        let mut entry = b.clone();
+                        entry["cancelled"] = true.into();
+                        changes.push(("reserve", entry));
+                    }
+                }
+            }
             "reserve" if sport || desk => {
                 let c = find(&r, "class", n(&v, "class"))?;
-                let m = find(&r, "member", mid)?;
+                if c["cancelled"] == true {
+                    return Err("Clase cancelada".into());
+                }
+                let m = if desk {
+                    find(&r, "member", mid)?
+                } else {
+                    if !sports::coach_access(&me, n(c, "trainer")) {
+                        return Err("Clase no asignada".into());
+                    }
+                    sports::pupil(&r, &me, mid)?
+                };
                 let reservations = rows(&r, "reserve")
                     .filter(|a| a["class"] == c["id"] && a["cancelled"] != true)
                     .collect::<Vec<_>>();
-                if let Some(a) = reservations.iter().find(|a| n(a, "member") == mid) {
+                let existing = reservations.iter().find(|a| n(a, "member") == mid);
+                if v["cancel"]
+                    .as_bool()
+                    .is_some_and(|cancel| cancel != existing.is_some())
+                {
+                    return Err("La reserva cambió. Vuelve a consultar la clase".into());
+                }
+                if let Some(a) = existing {
                     let mut b = (*a).clone();
                     b["cancelled"] = true.into();
                     changes.push(("reserve", b));
-                    title = "Reserva cancelada".into()
-                } else {
-                    if reservations.len() >= n(c, "capacity") as usize {
-                        return Err("Sin cupos".into());
+                    title = "Reserva cancelada".into();
+                    if a["waiting"] != true {
+                        if let Some(next) = reservations.iter().rev().find(|x| x["waiting"] == true)
+                        {
+                            let mut b = (*next).clone();
+                            b["waiting"] = false.into();
+                            changes.push(("reserve", b));
+                            title += " · Cupo reasignado por orden de espera";
+                        }
                     }
-                    changes.push((
-                        "reserve",
-                        json!({"class":c["id"],"member":mid,"name":c["name"],"date":c["date"]}),
-                    ));
-                    title = "Reserva".into()
+                } else {
+                    let waiting = reservations.iter().filter(|a| a["waiting"] != true).count()
+                        >= n(c, "capacity") as usize;
+                    changes.push(("reserve",json!({"class":c["id"],"member":mid,"name":c["name"],"date":c["date"],"waiting":waiting})));
+                    title = if waiting {
+                        "Lista de espera"
+                    } else {
+                        "Reserva"
+                    }
+                    .into();
                 }
                 title += &format!(" · {}", s(m, "name"));
             }
             "routine" if sport => {
-                find(&r, "member", mid)?;
-                changes.push((
-                    "routine",
-                    json!({"member":mid,"name":need(&v,"name")?,"details":need(&v,"details")?}),
-                ));
+                sports::pupil(&r, &me, mid)?;
+                changes.push(("routine", sports::routine(&v, &me)?));
                 title = "Rutina asignada".into()
             }
-            "progress" if me["physical"] == true => {
-                find(&r, "member", mid)?;
-                let kg = v["kg"]
-                    .as_f64()
-                    .filter(|x| *x > 0. && *x < 1000.)
-                    .ok_or("Peso inválido")?;
-                changes.push((
-                    "progress",
-                    json!({"member":mid,"kg":kg,"details":v["details"]}),
-                ));
+            "progress" if sport && me["physical"] == true => {
+                sports::pupil(&r, &me, mid)?;
+                changes.push(("progress", sports::measure(&v, today)?));
                 title = "Medición registrada".into()
             }
             "service" if admin => {
@@ -831,6 +895,8 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
         commerce::prepare(&mut r, &t);
         let finance = admin.then(|| commerce::finance(&r, &t[..7]));
         let forecast = admin.then(|| renewals(&r, today));
+        sports::attendance(&mut r);
+        sports::scope(&mut r, &mut user);
         let mut data = json!({});
         for mut a in r {
             let k = s(&a, "kind").to_owned();
