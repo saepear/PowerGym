@@ -66,6 +66,8 @@ const labels: Row = {
   price: "Precio",
   days: "Duración en días",
   limit: "Visitas máximas (0 sin límite)",
+  family_limit: "Integrantes del plan familiar",
+  family_members: "Documentos de familiares separados por coma",
   benefits: "Beneficios",
   member: "Miembro",
   plan: "Plan",
@@ -126,11 +128,11 @@ const forms: Record<string, [string, string]> = {
     "Nuevo miembro",
     "name doc phone? email? code? trainer? emergency? notes? photo? file?",
   ],
-  plan: ["Nuevo plan", "name price days limit benefits?"],
+  plan: ["Nuevo plan", "name price days limit family_limit benefits?"],
   promo: ["Nueva promoción", "name code kind value max expires?"],
   subscribe: [
     "Asignar o renovar membresía",
-    "member plan promo? discount paid method",
+    "member plan promo? family_members? discount paid method",
   ],
   pay: ["Registrar abono", "amount method"],
   cancel: ["Cancelar membresía", "reason"],
@@ -673,7 +675,7 @@ function App() {
       run(op, v);
     }
     const numbers =
-      "price days limit discount paid amount opening actual cost min qty kg capacity member plan trainer product machine class value max".split(
+      "price days limit family_limit discount paid amount opening actual cost min qty kg capacity member plan trainer product machine class value max".split(
         " ",
       );
     return (
@@ -1046,7 +1048,7 @@ function App() {
                   </div>
                   <strong>{money(p.price)}</strong>
                   <p>
-                    {p.days} días · {p.limit || "Sin límite de"} visitas
+                    {p.days} días · {p.limit || "Sin límite de"} visitas · {p.family_limit > 1 ? `Hasta ${p.family_limit} integrantes` : "Individual"}
                   </p>
                   <p>{p.benefits}</p>
                 </section>
@@ -1467,7 +1469,7 @@ function App() {
             {own("sub").map((a) => (
               <div key={a.id} className="panel">
                 <b>{a.name}</b> · {date(a.start)} — {date(a.end)} · {a.used}{" "}
-                visitas
+                visitas {a.members?.length > 1 ? `· ${a.members.length} integrantes` : ""}
                 <p>
                   Saldo {money(a.price - a.paid)}{" "}
                   {a.cancel ? " · Cancelada · " + a.cancel : ""}

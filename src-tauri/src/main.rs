@@ -56,6 +56,12 @@ fn inside(r: &[V], id: i64) -> bool {
         .find(|a| n(a, "member") == id && a["status"] != "Denegado")
         .is_some_and(|a| a["status"] == "Entrada")
 }
+fn subscription_belongs(a: &V, id: i64) -> bool {
+    n(a, "member") == id
+        || a["members"]
+            .as_array()
+            .is_some_and(|members| members.iter().any(|member| member.as_i64() == Some(id)))
+}
 fn cash(r: &[V], shift: i64) -> i64 {
     rows(r, "payment")
         .filter(|a| n(a, "shift") == shift && a["method"] == "Efectivo")
@@ -264,7 +270,11 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                         num(&v, "price", 0, 1000000000)?;
                         num(&v, "days", 1, 3650)?;
                         num(&v, "limit", 0, 100000)?;
-                        "price days limit benefits"
+                        let family_limit = v["family_limit"].as_i64().unwrap_or(1);
+                        if !(1..=12).contains(&family_limit) {
+                            return Err("Integrantes familiares inválidos".into());
+                        }
+                        "price days limit family_limit benefits"
                     }
                     "promo" => {
                         let code = need(&v, "code")?.to_ascii_uppercase();
@@ -371,7 +381,30 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 }
                 let price = n(p, "price") - discount;
                 let paid = num(&v, "paid", 0, price)?;
-                changes.push(("sub",json!({"member":mid,"name":p["name"],"plan":p["id"],"price":price,"discount":discount,"promo":s(&v,"promo"),"paid":paid,"limit":p["limit"],"used":0,"start":start.to_string(),"end":end.to_string()})));
+                let mut family_members = vec![mid];
+                if n(p, "family_limit") <= 1 && !s(&v, "family_members").is_empty() {
+                    return Err("El plan seleccionado no es familiar".into());
+                }
+                if n(p, "family_limit") > 1 && !s(&v, "family_members").is_empty() {
+                    for doc in s(&v, "family_members")
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|x| !x.is_empty())
+                    {
+                        let member = rows(&r, "member")
+                            .find(|x| s(x, "doc").eq_ignore_ascii_case(doc))
+                            .ok_or(format!("Familiar no encontrado: {doc}"))?;
+                        let family_id = n(member, "id");
+                        if family_members.contains(&family_id) {
+                            return Err("No repitas el miembro titular".into());
+                        }
+                        family_members.push(family_id);
+                    }
+                }
+                if family_members.len() > n(p, "family_limit").max(1) as usize {
+                    return Err("El plan no admite tantos integrantes".into());
+                }
+                changes.push(("sub",json!({"member":mid,"members":family_members,"name":p["name"],"plan":p["id"],"price":price,"discount":discount,"promo":s(&v,"promo"),"paid":paid,"limit":p["limit"],"used":0,"start":start.to_string(),"end":end.to_string()})));
                 if let Some(found) = promo {
                     changes.push(("promo", found));
                 }
@@ -441,7 +474,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                     } else if inside(&r, mid) {
                         reason = "El miembro ya está dentro".into()
                     } else if let Some(a) =
-                        rows(&r, "sub").find(|a| n(a, "member") == mid && valid(a, &t))
+                        rows(&r, "sub").find(|a| subscription_belongs(a, mid) && valid(a, &t))
                     {
                         let count = rows(&r, "member")
                             .filter(|m| inside(&r, n(m, "id")))
@@ -884,5 +917,36 @@ mod tests {
             .clone();
         assert!(g.run("subscribe", json!({"member":ana,"plan":plan,"promo":"WELCOME","discount":0,"paid":75000,"method":"Efectivo"})).await.is_err());
         let _ = promo;
+    }
+
+    #[tokio::test]
+    async fn family_subscription_allows_linked_member_access() {
+        let mut g = Gym::open(None).await.unwrap();
+        g.run(
+            "setup",
+            json!({"name":"Admin","password":"credentials","gym":"Gym","capacity":20}),
+        )
+        .await
+        .unwrap();
+        let plan = g
+            .run(
+                "plan",
+                json!({"name":"Familiar","days":30,"price":150000,"limit":0,"family_limit":2}),
+            )
+            .await
+            .unwrap()["target"]
+            .clone();
+        let holder = g
+            .run("member", json!({"name":"Titular","doc":"T1"}))
+            .await
+            .unwrap()["target"]
+            .clone();
+        g.run("member", json!({"name":"Familiar","doc":"F1"}))
+            .await
+            .unwrap();
+        g.run("open", json!({"opening":0})).await.unwrap();
+        g.run("subscribe", json!({"member":holder,"plan":plan,"family_members":"F1","discount":0,"paid":150000,"method":"Efectivo"})).await.unwrap();
+        let access = g.run("access", json!({"doc":"F1"})).await.unwrap();
+        assert_eq!(access["result"]["status"], "Entrada");
     }
 }
