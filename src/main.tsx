@@ -1,3 +1,4 @@
+import { Checkout } from "./Checkout";
 import { GuidedForm } from "./GuidedForm";
 import { AccessCard } from "./AccessCard";
 import React, { useEffect, useState, useRef } from "react";
@@ -84,6 +85,12 @@ const labels: Row = {
   type: "Movimiento",
   cost: "Costo ($)",
   supplier: "Proveedor",
+  supplier_id: "Proveedor",
+  lot: "Lote",
+  number: "Lote de salida",
+  available: "Vendibles",
+  ticket: "Comprobante",
+  id: "N.º",
   min: "Stock mínimo",
   expires: "Vencimiento",
   product: "Producto",
@@ -142,9 +149,15 @@ const forms: Record<string, [string, string]> = {
   open: ["Abrir caja", "opening"],
   close: ["Cerrar caja", "actual"],
   movement: ["Registrar movimiento", "type name amount method"],
-  sale: ["Nueva venta", "product qty method member?"],
-  product: ["Nuevo producto", "name price cost min supplier? expires?"],
-  stock: ["Ajustar existencias", "product type qty reason"],
+  sale: ["Nueva venta", ""],
+  refund: ["Devolver productos", ""],
+  supplier: ["Nuevo proveedor", "name phone? email? notes?"],
+  reverse: ["Revertir movimiento", "reason"],
+  product: ["Nuevo producto", "name price cost min supplier_id? expires?"],
+  stock: [
+    "Ajustar existencias",
+    "product type qty reason number lot? cost expires? supplier_id? method?",
+  ],
   trainer: ["Nuevo entrenador", "name phone? hours? specialty?"],
   routine: ["Asignar rutina", "member name details"],
   progress: ["Registrar medición", "member kg details?"],
@@ -575,8 +588,13 @@ function App() {
     : [];
   const alerts = [
     ...list("product")
-      .filter((x) => x.qty <= x.min)
-      .map((x) => x.name + " · Stock bajo (" + x.qty + ")"),
+      .filter((x) => x.available <= x.min)
+      .map((x) => x.name + " · Stock bajo (" + x.available + ")"),
+    ...list("product")
+      .filter((x) => x.qty > x.available)
+      .map(
+        (x) => x.name + " · " + (x.qty - x.available) + " unidades vencidas",
+      ),
     ...list("machine")
       .filter((x) => x.next && x.next <= today)
       .map((x) => x.name + " · Revisión pendiente"),
@@ -621,7 +639,7 @@ function App() {
         show();
         const pay = res.data.payment?.[0];
         if (
-          op === "sale" ||
+          ["sale", "refund", "reverse"].includes(op) ||
           op === "pay" ||
           (op === "subscribe" && v.paid > 0)
         ) {
@@ -717,11 +735,20 @@ function App() {
           });
         } else v[k] = numbers.includes(k) ? Number(x) : x;
       }
+      if (
+        op === "product" &&
+        base.supplier &&
+        !base.supplier_id &&
+        !v.supplier_id
+      ) {
+        delete v.supplier_id;
+        v.supplier = base.supplier;
+      }
       v.physical = v.physical === "on";
       run(op, v);
     }
     const numbers =
-      "price days limit family_limit discount paid amount opening actual cost min qty kg capacity renew_days idle_days member plan trainer product machine class value max".split(
+      "supplier_id number price days limit family_limit discount paid amount opening actual cost min qty kg capacity renew_days idle_days member plan trainer product machine class value max".split(
         " ",
       );
     if (user.id)
@@ -808,8 +835,12 @@ function App() {
           .toISOString()
           .slice(0, 7)
       : "";
+    const revenue = (a: Row[]) =>
+      sum(
+        a.filter((x) => ["Ventas", "Membresías", "Otros"].includes(x.category)),
+      );
     const delta =
-      income(current) - income(payments.filter((x) => x.at.startsWith(prev)));
+      revenue(current) - revenue(payments.filter((x) => x.at.startsWith(prev)));
     const visits = entries.filter((x) =>
       period === "Hoy"
         ? x.at.startsWith(today)
@@ -834,7 +865,7 @@ function App() {
           ],
           [
             "Ingresos del mes",
-            money(income(current)),
+            money(revenue(current)),
             (delta > 0 ? "+" : "") + money(delta) + " vs. mes anterior",
             I.Wallet,
           ],
@@ -1151,7 +1182,23 @@ function App() {
               <section className="panel">Caja cerrada</section>
             )}
             <h2>Movimientos</h2>
-            {table(payments, "at name amount method category operator", print)}
+            {table(
+              payments,
+              "at name amount method category operator",
+              (x: Row) => (
+                <div className="flex gap-2">
+                  {print(x)}
+                  {admin &&
+                    ["Gastos", "Otros"].includes(x.category) &&
+                    !x.reversal_of &&
+                    (x.reversed ? (
+                      <small>Revertido</small>
+                    ) : (
+                      btn("reverse", "Revertir", x)
+                    ))}
+                </div>
+              ),
+            )}
             <h2>Historial de turnos</h2>
             {table(
               list("shift").map((x) => ({
@@ -1163,24 +1210,91 @@ function App() {
           </>
         );
       }
-      case "sale":
-        return table(
-          payments.filter((x) => x.category === "Ventas"),
-          "at name qty amount method operator",
-          print,
+      case "sale": {
+        const sales = payments.filter((x) => x.category === "Ventas"),
+          monthly = current.filter((x) => x.category === "Ventas");
+        return (
+          <>
+            {metrics([
+              [
+                "Ventas brutas",
+                money(income(monthly)),
+                "Este mes",
+                I.ShoppingBag,
+              ],
+              [
+                "Devoluciones",
+                money(-sum(monthly.filter((x) => x.refund_of))),
+                "Este mes",
+                I.Undo2,
+              ],
+              ["Ventas netas", money(sum(monthly)), "Este mes", I.Wallet],
+              ["Unidades netas", sum(monthly, "qty"), "Este mes", I.Package],
+            ])}
+            <h2>Comprobantes de venta y devolución</h2>
+            {table(
+              sales.map((x) => ({
+                ...x,
+                name:
+                  x.lines && !x.refund_of
+                    ? [...new Set(x.lines.map((l: Row) => l.name))].join(", ")
+                    : x.name,
+              })),
+              "id at name qty amount method",
+              (x: Row) => (
+                <div className="flex gap-2">
+                  {print(x)}
+                  {!x.refund_of &&
+                    x.lines &&
+                    (x.lines.some((l: Row) => l.qty > l.returned) ? (
+                      btn("refund", "Devolver", x)
+                    ) : (
+                      <small>Devuelto</small>
+                    ))}
+                </div>
+              ),
+            )}
+          </>
         );
-      case "product":
+      }
+      case "product": {
+        const products = list("product");
         return (
           <>
             {table(
-              list("product"),
-              "name supplier qty min cost price expires",
+              products.map((p) => ({
+                ...p,
+                supplier: get("supplier", p.supplier_id).name || p.supplier,
+              })),
+              "name supplier qty available min cost price",
               admin ? edit : null,
             )}
+            <h2>Lotes con existencias</h2>
+            {table(
+              products.flatMap((p) =>
+                p.lots.map((b: Row) => ({
+                  ...b,
+                  name: p.name,
+                  status:
+                    b.expires && b.expires < today ? "Vencido" : "Disponible",
+                })),
+              ),
+              "name lot supplier qty cost expires status",
+            )}
+            <div className="row">
+              <h2>Proveedores</h2>
+              {admin && btn("supplier")}
+            </div>
+            {table(
+              list("supplier"),
+              "name phone email notes",
+              admin ? (x: Row) => btn("supplier", "Editar", x) : null,
+            )}
             <h2>Movimientos de inventario</h2>
-            {table(list("stock"), "at name qty reason")}
+            {table(list("stock"), "at name lot qty cost reason ticket")}
           </>
         );
+      }
       case "machine":
         return (
           <>
@@ -1280,25 +1394,58 @@ function App() {
                 "Este mes",
                 I.CreditCard,
               ],
-              [
-                "Ventas",
-                money(sum(current.filter((x) => x.category === "Ventas"))),
-                "Este mes",
-                I.ShoppingBag,
-              ],
+              ["Ventas", money(snap.finance.sales), "Este mes", I.ShoppingBag],
               [
                 "Gastos",
-                money(-sum(current.filter((x) => x.amount < 0))),
+                money(snap.finance.expenses),
                 "Este mes",
                 I.ArrowDownRight,
               ],
               [
                 "Flujo neto",
-                money(sum(current)),
-                "Incluye otros ingresos",
+                money(snap.finance.flow),
+                "Incluye compras y otros ingresos",
                 I.Wallet,
               ],
             ])}
+            <section className="panel forecast">
+              <h2>Rentabilidad estimada del mes</h2>
+              <div className="selection-summary">
+                <div>
+                  <small>Compras de inventario</small>
+                  <strong>{money(snap.finance.purchases)}</strong>
+                </div>
+                <div>
+                  <small>Costo de ventas</small>
+                  <strong>{money(snap.finance.costs)}</strong>
+                </div>
+                <div>
+                  <small>Margen de productos</small>
+                  <strong>{money(snap.finance.margin)}</strong>
+                </div>
+                <div>
+                  <small>Otros ingresos netos</small>
+                  <strong>{money(snap.finance.other)}</strong>
+                </div>
+                <div>
+                  <small>Utilidad estimada</small>
+                  <strong className={snap.finance.profit < 0 ? "error" : ""}>
+                    {money(snap.finance.profit)}
+                  </strong>
+                </div>
+              </div>
+              <p>
+                Margen de productos + membresías cobradas + otros ingresos −
+                gastos. Las compras afectan el flujo de caja y su costo se
+                reconoce al vender.
+              </p>
+              {!!snap.finance.unknown && (
+                <p className="error">
+                  {snap.finance.unknown} ventas sin costo histórico. La
+                  estimación es incompleta.
+                </p>
+              )}
+            </section>
             {page === "finance" ? (
               table(payments, "at name category amount method", print)
             ) : (
@@ -1575,6 +1722,22 @@ function App() {
     );
   }
   function dialog() {
+    if (modal === "sale" || modal === "refund")
+      return (
+        <Checkout
+          key={modal}
+          source={modal === "refund" ? item : undefined}
+          products={list("product")}
+          members={members}
+          methods={opts.method}
+          open={!!shift}
+          busy={busy}
+          error={error}
+          run={run}
+          clear={() => E("")}
+          close={() => show()}
+        />
+      );
     if (forms[modal]) return form(modal);
     switch (modal) {
       case "profile":
@@ -1686,10 +1849,35 @@ function App() {
               {date(receipt.at)} · {receipt.operator}
             </p>
             <p>{get("member", receipt.member).name}</p>
+            {receipt.supplier && <p>{receipt.supplier}</p>}
+            {receipt.refund_of && (
+              <p>
+                {receipt.name} · {receipt.reason} ·{" "}
+                {receipt.restock ? "Reintegrado" : "Descartado"}
+              </p>
+            )}
+            {receipt.lines?.map((l: Row, i: number) => (
+              <div className="row ticket-line" key={i}>
+                <div>
+                  {l.name} · {l.batch.lot}
+                  <small>
+                    {l.qty} × {money(l.price)}
+                  </small>
+                </div>
+                <b>{money(l.qty * l.price * (receipt.refund_of ? -1 : 1))}</b>
+              </div>
+            ))}
             <div className="row">
-              {receipt.name} {receipt.qty && " × " + receipt.qty}
+              {receipt.lines ? "Total" : receipt.name}{" "}
+              {!receipt.lines && receipt.qty && " × " + receipt.qty}
               <b>{money(receipt.amount)}</b>
             </div>
+            {receipt.received != null && (
+              <p>
+                Recibido {money(receipt.received)} · Cambio{" "}
+                {money(receipt.change)}
+              </p>
+            )}
             <p>
               {receipt.method} · {receipt.category}
             </p>
@@ -1874,7 +2062,7 @@ function App() {
                 aria-describedby={undefined}
                 className={
                   "modal " +
-                  (modal === "profile"
+                  (["profile", "sale", "refund"].includes(modal)
                     ? "big"
                     : forms[modal]
                       ? "guided-modal"
@@ -1894,6 +2082,7 @@ function App() {
                               trainer: "entrenador",
                               machine: "equipo",
                               product: "producto",
+                              supplier: "proveedor",
                             } as Row
                           )[modal]
                         : forms[modal]?.[0])}

@@ -111,20 +111,58 @@ try {
   await page.setViewportSize({ width: 1024, height: 720 });
   await shot("end");
   await click("Inventario");
-  await click("Nuevo producto");
-  await submit({ name: "Bebida", price: "2000", cost: "1200" });
+  await click("Nuevo proveedor");
+  await submit({ name: "Distribuidora", phone: "555" });
+  for (const [name, price, cost] of [
+    ["Bebida", "2000", "1200"],
+    ["Barra", "1000", "500"],
+  ]) {
+    await click("Nuevo producto");
+    await submit({ name, price, cost, supplier_id: 1 });
+    await click("Ajustar existencias");
+    await submit({
+      product: 1,
+      type: 1,
+      qty: "5",
+      reason: "Compra",
+      lot: name + "-1",
+      method: 2,
+    });
+  }
   await click("Ajustar existencias");
-  await submit({ product: 1, type: 1, qty: "5", reason: "Compra" });
+  await submit({ product: 1, type: 2, qty: "1", reason: "Ajuste", number: 1 });
   await click("Ventas");
   await click("Nueva venta");
-  await page.locator("[name=product]").selectOption({ index: 1 });
-  await page.locator("[name=qty]").fill("2");
-  await page.waitForSelector("text=$4.000");
+  await page.getByRole("button", { name: /Bebida/ }).click();
+  await click("Sumar Bebida");
+  await page.getByRole("button", { name: /Barra/ }).click();
+  await page.locator(".grand").getByText("$5.000").waitFor();
+  await page.getByPlaceholder("Importe exacto").fill("10000");
   await shot("sale");
-  await submit({ product: 1, qty: "2", method: 1 });
+  await click("Cobrar venta");
+  await page.waitForSelector(".receipt");
+  if ((await page.locator(".ticket-line").count()) !== 2)
+    throw Error("Detalle de venta incompleto");
+  await page.keyboard.press("Escape");
+  await click("Devolver");
+  await click("Sumar Barra");
+  await page.locator("[name=destination]").selectOption("yes");
+  await page.locator("[name=reason]").fill("Cambio");
+  await shot("refund");
+  await click("Confirmar devolución");
   await page.waitForSelector(".receipt");
   await page.keyboard.press("Escape");
+  await click("Finanzas");
+  await page.getByText("$2.100", { exact: true }).waitFor();
+  await page.getByText("$8.500", { exact: true }).waitFor();
+  await shot("finance");
   await click("Caja");
+  await click("Registrar movimiento");
+  await submit({ type: 2, name: "Transporte", amount: "300", method: 1 });
+  await click("Revertir");
+  await submit({ reason: "Duplicado" });
+  await page.waitForSelector(".receipt");
+  await page.keyboard.press("Escape");
   await click("Cerrar caja");
   await page.locator("[name=actual]").fill("4600");
   await shot("close");

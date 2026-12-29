@@ -102,12 +102,25 @@ const guides: Record<string, Guide> = {
     ],
     action: "Registrar movimiento",
   },
-  sale: {
+  supplier: {
     steps: [
-      ["product", "Producto y cantidad", "Verifica las unidades disponibles."],
-      ["method", "Datos del cobro", "Puedes asociar la venta a un miembro."],
+      [
+        "name",
+        "Datos del proveedor",
+        "Vincula este proveedor a productos y entradas de inventario.",
+      ],
     ],
-    action: "Registrar venta",
+    action: "Crear proveedor",
+  },
+  reverse: {
+    steps: [
+      [
+        "reason",
+        "Revertir movimiento",
+        "Se creará un movimiento opuesto en el turno actual sin borrar el original.",
+      ],
+    ],
+    action: "Confirmar reversión",
   },
   product: {
     steps: [
@@ -118,9 +131,9 @@ const guides: Record<string, Guide> = {
         "Recibirás una alerta al llegar al mínimo.",
       ],
       [
-        "supplier",
-        "Proveedor y lote",
-        "Registra la fecha si el producto caduca.",
+        "supplier_id",
+        "Datos por defecto",
+        "Puedes cambiarlos al recibir cada lote.",
       ],
     ],
     action: "Crear producto",
@@ -293,6 +306,7 @@ const names: Row = {
     name: "Nombre o día",
     details: "Ejercicios, series y repeticiones",
   },
+  stock: { method: "Pago de compra", cost: "Costo por unidad ($)" },
   product: { price: "Precio de venta ($)", cost: "Costo unitario ($)" },
   user: { name: "Usuario" },
   class: { capacity: "Cupos disponibles" },
@@ -368,7 +382,8 @@ export function GuidedForm({
   const qty = Number(values.qty),
     amount = Number(values.amount || 0);
   const cashRequired =
-    ["movement", "sale", "pay"].includes(op) ||
+    ["movement", "reverse", "pay"].includes(op) ||
+    (op === "stock" && values.type === "Entrada" && !!values.method) ||
     (op === "subscribe" && Number(values.paid) > 0);
   if (op === "subscribe") {
     note = shift
@@ -409,19 +424,30 @@ export function GuidedForm({
           note;
     } else add("Resumen del plan", "Elige un plan");
   }
-  if (op === "sale" && product) {
-    add("Disponibles", String(product.qty));
-    add("Precio unitario", money(product.price));
-    add("Total a cobrar", money(product.price * qty));
-    if (qty > product.qty)
-      warning = "No hay suficientes unidades para esta venta.";
-    if (product.expires && product.expires < today)
-      warning = "El producto está vencido.";
+  if (op === "reverse") {
+    add("Movimiento", base.name);
+    add("Contrapartida", money(-base.amount));
+    add("Medio", base.method);
+    danger = true;
   }
   if (op === "stock" && product) {
     const after = product.qty + (values.type === "Salida" ? -qty : qty);
     add("Existencias actuales", String(product.qty));
     add("Después del ajuste", values.type ? String(after) : "—");
+    if (values.type === "Entrada") {
+      add("Costo del lote", money(qty * Number(values.cost)));
+      note = values.method
+        ? "El pago se descontará de caja como compra de inventario."
+        : "Sin medio de pago solo se actualizan existencias. Elige un medio si pagas la compra desde caja.";
+    } else if (values.type === "Salida") {
+      const batch = product.lots.find(
+        (x: Row) => String(x.number) === values.number,
+      );
+      if (batch && qty > batch.qty)
+        warning = "La cantidad supera el saldo del lote.";
+      note =
+        "Para retirar unidades vencidas o dañadas, selecciona su lote. Este ajuste no mueve dinero.";
+    }
     if (values.type && after < 0)
       warning = "La salida supera las existencias disponibles.";
   }
@@ -508,6 +534,12 @@ export function GuidedForm({
           const k = field.replace("?", ""),
             optional = field.endsWith("?");
           if (
+            (op === "stock" &&
+              (k === "number"
+                ? values.type !== "Salida"
+                : ["lot", "cost", "expires", "method", "supplier_id"].includes(
+                    k,
+                  ) && values.type !== "Entrada")) ||
             (k === "family_members" && !family) ||
             (op === "subscribe" && k === "method" && !Number(values.paid)) ||
             (k === "physical" && values.role === "Quiosco")
@@ -521,13 +553,26 @@ export function GuidedForm({
             "machine",
             "product",
           ].includes(k);
-          const choices = related
-            ? list(k)
-            : k === "type"
-              ? op === "stock"
-                ? ["Entrada", "Salida"]
-                : ["Ingreso", "Egreso"]
-              : options[k];
+          const choices =
+            k === "supplier_id"
+              ? list("supplier")
+              : k === "number"
+                ? (product?.lots || []).map((b: Row) => ({
+                    id: String(b.number),
+                    name:
+                      b.lot +
+                      " · " +
+                      b.qty +
+                      " uds. · " +
+                      (b.expires || "Sin vencimiento"),
+                  }))
+                : related
+                  ? list(k)
+                  : k === "type"
+                    ? op === "stock"
+                      ? ["Entrada", "Salida"]
+                      : ["Ingreso", "Egreso"]
+                    : options[k];
           const type =
             k === "physical"
               ? "checkbox"
@@ -561,7 +606,19 @@ export function GuidedForm({
               >,
             ) => {
               clear();
-              setValues({ ...values, [k]: e.currentTarget.value });
+              const val = e.currentTarget.value;
+              if (op === "stock" && k === "product") {
+                const p = list("product").find((x) => x.id === Number(val));
+                setValues({
+                  ...values,
+                  product: val,
+                  cost: p?.cost ?? 0,
+                  supplier_id: p?.supplier_id || "",
+                  expires: p?.expires || "",
+                  number: "",
+                  lot: "",
+                });
+              } else setValues({ ...values, [k]: val });
             },
           };
           const wide =
@@ -609,9 +666,17 @@ export function GuidedForm({
               ) : choices ? (
                 <select {...props}>
                   <option value="">
-                    {related && !choices.length
-                      ? "Sin registros disponibles"
-                      : "Seleccionar"}
+                    {op === "stock" && k === "method"
+                      ? "Sin pago desde caja"
+                      : k === "supplier_id"
+                        ? op === "stock"
+                          ? "Usar proveedor del producto"
+                          : base.supplier && !base.supplier_id
+                            ? base.supplier
+                            : "Sin proveedor"
+                        : related && !choices.length
+                          ? "Sin registros disponibles"
+                          : "Seleccionar"}
                   </option>
                   {choices.map((a: any) => (
                     <option key={a.id || a} value={a.id || a}>

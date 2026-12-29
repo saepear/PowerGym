@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod commerce;
 use argon2::{
     password_hash::{
         rand_core::{OsRng, RngCore},
@@ -226,12 +227,17 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
         let sport = admin || role == "Entrenador";
         let id = n(&v, "id");
         let mid = n(&v, "member");
+        commerce::prepare(&mut r, &t);
         let shift = rows(&r, "shift").find(|x| x["closed"].is_null());
         let name = s(&v, "name");
         let mut entry = json!({"name":name});
         let payment = |amount: i64, category: &str, label: &str| -> Result<V> {
             let sh = shift.ok_or("Abre un turno en Caja antes de cobrar")?;
-            let method = need(&v, "method")?;
+            let method = if matches!(op, "reverse" | "refund") {
+                need(find(&r, "payment", id)?, "method")?
+            } else {
+                need(&v, "method")?
+            };
             if !["Efectivo", "Tarjeta", "Transferencia"].contains(&method) {
                 return Err("Método inválido".into());
             }
@@ -327,7 +333,8 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 title += &format!(" · {}", s(&member, "name"));
                 changes.push(("member", member));
             }
-            "member" | "trainer" | "plan" | "product" | "machine" | "class" | "promo"
+            "member" | "trainer" | "plan" | "product" | "supplier" | "machine" | "class"
+            | "promo"
                 if admin || (desk && op == "member") || (sport && op == "class") =>
             {
                 need(&v, "name")?;
@@ -400,6 +407,14 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                         entry["uses"] = entry["uses"].as_i64().unwrap_or(0).into();
                         "code expires max"
                     }
+                    "supplier" => {
+                        if rows(&r, "supplier").any(|a| {
+                            n(a, "id") != id && s(a, "name").to_lowercase() == name.to_lowercase()
+                        }) {
+                            return Err("Proveedor ya registrado".into());
+                        }
+                        "phone email notes"
+                    }
                     "trainer" => "phone hours specialty",
                     "machine" => "location acquired cost state next",
                     "class" => {
@@ -412,7 +427,23 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                         if id == 0 {
                             entry["qty"] = 0.into()
                         };
-                        "price cost supplier min expires"
+                        if !v["cost"].is_null() {
+                            num(&v, "cost", 0, 1000000000)?;
+                        }
+                        if !v["min"].is_null() {
+                            num(&v, "min", 0, 100000000)?;
+                        }
+                        if !s(&v, "expires").is_empty() {
+                            day(s(&v, "expires"))?;
+                        }
+                        entry["supplier"] = if n(&v, "supplier_id") > 0 {
+                            find(&r, "supplier", n(&v, "supplier_id"))?["name"].clone()
+                        } else if v["supplier_id"].is_null() {
+                            v["supplier"].clone()
+                        } else {
+                            V::Null
+                        };
+                        "price cost supplier_id min expires"
                     }
                 };
                 for k in fields.split_whitespace() {
@@ -426,6 +457,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                         "machine" => "Equipo",
                         "plan" => "Plan",
                         "product" => "Producto",
+                        "supplier" => "Proveedor",
                         "promo" => "Promoción",
                         _ => "Clase",
                     }
@@ -635,37 +667,24 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 ));
                 title = format!("Movimiento · {name}")
             }
-            "stock" | "sale" if desk => {
-                let mut p = find(&r, "product", n(&v, "product"))?.clone();
-                let qty = num(&v, "qty", 1, 100000)?;
-                let diff = if op == "sale" || v["type"] == "Salida" {
-                    -qty
-                } else {
-                    qty
-                };
-                if n(&p, "qty") + diff < 0 {
-                    return Err("Existencias insuficientes".into());
+            "stock" if desk => title = commerce::stock(&r, &v, &mut changes, payment)?,
+            "sale" | "refund" if desk => {
+                let pay = payment(0, "Ventas", "")?;
+                title = commerce::trade(&r, &v, &t, op == "refund", pay, &mut changes)?;
+            }
+            "reverse" if admin => {
+                let source = find(&r, "payment", id)?;
+                if !matches!(s(source, "category"), "Gastos" | "Otros")
+                    || source["reversed"] == true
+                    || !source["reversal_of"].is_null()
+                {
+                    return Err("Este movimiento no admite reversión".into());
                 }
-                if op == "sale" {
-                    if !s(&p, "expires").is_empty() && s(&p, "expires") < t.as_str() {
-                        return Err("Producto vencido".into());
-                    }
-                    let mut pay = payment(qty * n(&p, "price"), "Ventas", s(&p, "name"))?;
-                    pay["qty"] = qty.into();
-                    pay["cost"] = (qty * n(&p, "cost").clamp(0, 1000000000)).into();
-                    changes.push(("payment", pay));
-                }
-                p["qty"] = (n(&p, "qty") + diff).into();
-                title = format!(
-                    "{} · {} ({diff})",
-                    if op == "sale" { "Venta" } else { "Inventario" },
-                    s(&p, "name")
-                );
-                changes.push((
-                    "stock",
-                    json!({"product":p["id"],"qty":diff,"name":p["name"],"reason":v["reason"]}),
-                ));
-                changes.push(("product", p));
+                let reason = need(&v, "reason")?;
+                title = format!("Reversión #{id} · {reason}");
+                let mut p = payment(-n(source, "amount"), s(source, "category"), &title)?;
+                p["reversal_of"] = id.into();
+                changes.push(("payment", p));
             }
             "reserve" if sport || desk => {
                 let c = find(&r, "class", n(&v, "class"))?;
@@ -728,6 +747,9 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
         for (kind, mut item) in changes {
             if kind == "audit" {
                 item["target"] = target.into()
+            }
+            if kind == "stock" && target > 0 && matches!(op, "sale" | "refund" | "stock") {
+                item["ticket"] = target.into();
             }
             if kind == "payment" && op == "subscribe" {
                 item["subscription"] = target.into()
@@ -806,6 +828,8 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
             let gym = rows(&r, "settings").next();
             return Ok(json!({"user":user,"data":{"settings":[gym]},"result":result,"today":t}));
         }
+        commerce::prepare(&mut r, &t);
+        let finance = admin.then(|| commerce::finance(&r, &t[..7]));
         let forecast = admin.then(|| renewals(&r, today));
         let mut data = json!({});
         for mut a in r {
@@ -817,7 +841,9 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 }
                 "progress" if user["physical"] != true => continue,
                 "routine" if !sport => continue,
-                "payment" | "product" | "shift" | "access" | "stock" if !desk => continue,
+                "payment" | "product" | "supplier" | "shift" | "access" | "stock" if !desk => {
+                    continue
+                }
                 "member" => {
                     if !desk {
                         a = json!({"name":a["name"],"id":a["id"],"trainer":a["trainer"],"at":a["at"]});
@@ -846,7 +872,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
             data["member"] = ms.into();
         }
         Ok(
-            json!({"user":user,"data":data,"result":result,"today":t,"target":target,"forecast":forecast}),
+            json!({"user":user,"data":data,"result":result,"today":t,"target":target,"forecast":forecast,"finance":finance}),
         )
     }
 }
@@ -975,7 +1001,7 @@ mod tests {
             .run("sale", json!({"product":item,"qty":1,"method":"Efectivo"}))
             .await
             .is_err());
-        run!("stock",{"product":item,"qty":2});
+        run!("stock",{"product":item,"qty":2,"type":"Entrada","reason":"Inicial"});
         run!("sale",{"product":item,"qty":1,"method":"Efectivo"});
         let a = run!("close",{"actual":80});
         assert_eq!(a["data"]["shift"][0]["expected"], 80);

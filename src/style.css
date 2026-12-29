@@ -63,6 +63,168 @@ a,
 .brand span {
   color: var(--green);
 }
+.modal:has(.checkout) {
+  width: min(960px, 95%);
+  padding: 22px;
+}
+.checkout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(315px, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+.checkout h3,
+.lookup,
+.catalog-item,
+.cartline,
+.counter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.checkout h3 {
+  font-weight: 650;
+  font-size: 16px;
+}
+.checkout h3 svg,
+.catalog-item svg,
+.grand strong {
+  color: var(--green);
+}
+.checkout p {
+  color: var(--muted);
+  margin: 10px 0;
+}
+.checkout small,
+.ticket-line small {
+  display: block;
+  margin-top: 3px;
+  line-height: 1.45;
+}
+.lookup {
+  position: relative;
+}
+.lookup svg {
+  position: absolute;
+  left: 12px;
+  color: var(--muted);
+}
+.lookup input {
+  padding-left: 40px;
+  width: 100%;
+}
+.shelf {
+  max-height: 53vh;
+  overflow: auto;
+  margin-top: 12px;
+}
+.catalog-item {
+  width: 100%;
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.catalog-item:enabled:hover,
+.counter button:hover {
+  background: var(--tint);
+}
+.catalog-item span,
+.cartline > div:first-child {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.catalog-item strong {
+  font-size: 17px;
+  margin: 0;
+  letter-spacing: -0.3px;
+}
+.catalog-item strong,
+.grand,
+.cartline {
+  font-variant-numeric: tabular-nums;
+}
+.basket {
+  background: var(--side);
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+.basket label,
+.basket select,
+.basket input {
+  min-width: 0;
+  width: 100%;
+}
+.cart-items {
+  overflow: auto;
+  max-height: 23vh;
+}
+.cartline,
+.ticket-line {
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+}
+.counter {
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.counter button {
+  padding: 7px;
+}
+.counter input {
+  width: 50px;
+  text-align: center;
+  padding: 0;
+  min-height: 32px;
+  border: none;
+  border-radius: 0;
+}
+.counter input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.counter svg,
+.cartline svg {
+  width: 15px;
+  height: 15px;
+}
+.grand {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  font-weight: 600;
+}
+.grand strong {
+  font-size: 24px;
+}
+@media (max-width: 740px) {
+  .checkout {
+    grid-template-columns: 1fr;
+  }
+  .shelf {
+    max-height: 28vh;
+  }
+}
+@media print {
+  .modal:has(.receipt),
+  .app:has(.receipt),
+  .workspace:has(.receipt) {
+    max-height: none;
+    height: auto;
+    overflow: visible;
+    display: block;
+  }
+  .ticket-line {
+    break-inside: avoid;
+  }
+  .ticket-line small {
+    color: black;
+  }
+}
+
 button:disabled {
   opacity: 0.5;
   cursor: default;

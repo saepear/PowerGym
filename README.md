@@ -10,7 +10,7 @@ Versión piloto para un equipo con WebView2. Los montos se registran en pesos co
 4. En Miembros registra un documento único y, opcionalmente, un código para lectores que escriban texto seguido de Intro. La foto y el PDF admiten hasta 1,5 MB cada uno.
 5. Desde el perfil selecciona **Asignar o renovar**. El descuento es un importe fijo. Los pagos parciales, incluso con saldo pendiente por el total, permiten el acceso durante la vigencia. Los abonos posteriores se registran en el perfil. Cancelar requiere un motivo y conserva los cobros. No hay devolución automática.
 6. F2 abre la recepción. Selecciona Entrada o Salida antes de leer el identificador. Ctrl + K busca miembros y módulos. Una cuenta Quiosco permite el autorregistro sin consultar el directorio. No bloquea el resto de Windows.
-7. Para ventas, crea productos y registra las unidades iniciales en Inventario. Cada venta corresponde a un producto con una cantidad. Los comprobantes impresos son internos. El flujo neto se calcula con los cobros y egresos registrados. No equivale a utilidad contable.
+7. Para abrir el punto de venta, crea los productos y registra sus unidades en Inventario. Consulta el flujo comercial más abajo.
 8. El administrador crea y deshabilita cuentas. El permiso de progreso físico se asigna al crear la cuenta. Un entrenador autorizado puede consultar las mediciones de todos los miembros. Para cancelar una reserva vuelve a seleccionar la misma clase y el mismo miembro.
 
 ## Carnés y seguimiento
@@ -20,6 +20,15 @@ Desde **Miembros → Ver perfil → Carné QR**, el administrador o recepción p
 En **Configuración → Editar configuración** se pueden cambiar los plazos de aviso, de 1 a 365 días. La campana abre el perfil de cada miembro que requiere seguimiento. Por defecto se incluyen hoy y los seis días siguientes para vencimientos, y 14 días desde la última entrada o el alta para inactividad. Los avisos se calculan mientras se usa la aplicación. No se contacta al miembro.
 
 **Reportes** estima las renovaciones de los próximos 30 días. Se observan los contratos vencidos entre hace 97 y 8 días, contando como renovación el siguiente plan del titular que comienza hasta siete días después del vencimiento. Se excluyen cancelaciones y congelaciones. Con diez observaciones o más, se aplica la tasa histórica a los contratos pendientes y se suman las renovaciones ya programadas. Cada plan familiar cuenta una vez. Es una referencia agregada y puede variar mucho con pocos datos.
+
+## Operación comercial
+
+- En **Inventario**, crea proveedores y vincúlalos a tus productos. El costo, la fecha de vencimiento y el proveedor del producto son valores sugeridos para nuevas entradas. Editarlos conserva los lotes existentes. Las existencias anteriores a esta versión se interpretan como un lote inicial con el costo y vencimiento que tenían.
+- En **Ajustar existencias**, elige Entrada e indica cantidad, costo unitario, lote y vencimiento cuando corresponda. Si se paga desde caja, selecciona el medio para registrar la compra una sola vez. Evita repetirla como gasto manual. Dejar el medio vacío permite cargar saldos iniciales sin afectar caja. Salida retira unidades de un lote sin generar un movimiento de dinero.
+- En **Ventas → Nueva venta**, agrega productos, ajusta cantidades y cobra en un solo medio por comprobante. En efectivo, el importe recibido permite calcular el cambio. Se consumen primero los lotes vigentes más próximos a vencer. Se admiten hasta 100 líneas de lote y 100.000 unidades por comprobante.
+- **Devolver** permite seleccionar unidades por lote, justificar el reembolso y reintegrar o descartar los productos. Procesa ambos destinos por separado. Se registra el importe en el turno abierto y por el medio original. El operador debe ejecutar el reembolso real. Los comprobantes antiguos sin desglose por lote son solo de consulta e impresión.
+- En **Caja**, el administrador puede revertir una vez un ingreso o egreso manual con motivo obligatorio. Se crea una contrapartida en el turno abierto y se conservan los cierres y el original.
+- En **Finanzas**, la utilidad estimada suma cobros de membresías, ventas netas y otros ingresos, y resta gastos y costos históricos de las unidades vendidas. Una devolución reintegrada revierte su costo. Si se descarta, se mantiene el costo. El flujo neto incluye compras pagadas desde caja. Revisa los costos en cero y los gastos anteriores para evitar duplicados. Los ajustes manuales de existencias no calculan pérdidas. La estimación no incluye impuestos ni depreciaciones automáticas. Los comprobantes son internos.
 
 ## Datos y recuperación
 
@@ -33,7 +42,7 @@ Para restaurar, cierra todas las instancias, conserva el archivo actual en otra 
 - `npm run tauri dev` abre la aplicación nativa y utiliza el directorio local de la aplicación.
 - `npm run dev` ofrece una vista temporal en localhost, puerto 5173, con el motor Rust en memoria. El proceso se comparte entre pestañas. No uses información real. Detén el servidor para reiniciar el entorno.
 - `npm test` prueba operaciones y restauración en Rust. Con una vista temporal recién iniciada y Chromium de Playwright instalado, `npm run check:ui` recorre el flujo de recepción, caja, inventario, ventas y quiosco. Los datos de prueba están aislados de la base nativa.
-- `npm run desktop` compila la interfaz y el ejecutable en `src-tauri/target/release/powergym.exe`. La copia de la raíz corresponde a la entrega inicial. El binario no está firmado.
+- `npm run desktop` compila la interfaz y el ejecutable en `src-tauri/target/release/powergym.exe`. La copia de la raíz corresponde a la fase 7. El binario no está firmado.
 
 ## Alcance pendiente
 
