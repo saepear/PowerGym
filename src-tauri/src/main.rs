@@ -660,6 +660,18 @@ async fn execute(state: tauri::State<'_, Mutex<Gym>>, op: String, v: V) -> Resul
     state.lock().await.run(&op, v).await
 }
 
+#[tauri::command]
+fn open_url(url: String) -> Result<()> {
+    if !url.starts_with("https://wa.me/") {
+        return Err("Enlace no permitido".into());
+    }
+    std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", &url])
+        .spawn()
+        .map_err(err)?;
+    Ok(())
+}
+
 fn main() {
     #[cfg(debug_assertions)]
     if std::env::args().any(|s| s == "--sandbox") {
@@ -690,7 +702,7 @@ fn main() {
             app.manage(Mutex::new(gym));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![execute])
+        .invoke_handler(tauri::generate_handler![execute, open_url])
         .run(tauri::generate_context!())
         .expect("PowerGym");
 }

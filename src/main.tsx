@@ -27,6 +27,8 @@ import {
 import * as I from "lucide-react";
 import "@fontsource-variable/inter/index.css";
 import "./style.css";
+import { QrScanner } from "./scanner";
+import { MemberQr } from "./member-qr";
 
 type Row = Record<string, any>;
 const native = isTauri();
@@ -445,6 +447,7 @@ function App() {
     [exit, X] = useState(false),
     [key, K] = useState(""),
     [query, Q] = useState(""),
+    [cam, M] = useState(false),
     [receipt, H] = useState<Row>({});
   const lock = useRef(false),
     timer = useRef(0),
@@ -573,10 +576,10 @@ function App() {
           H(pay);
           show("receipt");
         } else if (op === "member")
-          show(
-            "profile",
-            res.data.member.find((x: Row) => x.id === res.target),
-          );
+          show("profile", {
+            ...res.data.member.find((x: Row) => x.id === res.target),
+            fresh: !v.id,
+          });
         else {
           N(op === "backup" ? res.result : "Cambios guardados");
           window.setTimeout(() => N(""), op === "backup" ? 10000 : 2600);
@@ -603,6 +606,7 @@ function App() {
   useEffect(() => {
     Q("");
     E("");
+    if (page !== "access") M(false);
     if (page === "access" && !modal) scan.current?.focus();
   }, [modal, page]);
   useEffect(() => {
@@ -1106,10 +1110,44 @@ function App() {
                   onChange={(e) => K(e.target.value)}
                   placeholder="Documento o código del lector"
                 />
+                <button
+                  type="button"
+                  className="btn"
+                  aria-pressed={cam}
+                  onClick={() => {
+                    M(!cam);
+                    scan.current?.focus();
+                  }}
+                >
+                  {cam ? <I.CameraOff /> : <I.Camera />} Cámara
+                </button>
                 <button disabled={busy} className="btn primary">
                   Registrar {exit ? "salida" : "entrada"} <I.CornerDownLeft />
                 </button>
               </form>
+              {cam && (
+                <div className="camera">
+                  <QrScanner
+                    paused={busy || !!modal}
+                    onCode={(code) => run("access", { doc: code, exit })}
+                  />
+                  <div className="row">
+                    <small>
+                      <I.QrCode /> Acerca el código QR del cliente a la cámara
+                    </small>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        M(false);
+                        scan.current?.focus();
+                      }}
+                    >
+                      <I.CameraOff /> Detener cámara
+                    </button>
+                  </div>
+                </div>
+              )}
             </section>
             {inside.length > 0 && (
               <>
@@ -1426,6 +1464,15 @@ function App() {
           </div>
           {desk && btn("member", "Editar", m)}
         </div>
+        {desk && m.doc && (
+          <MemberQr
+            doc={m.doc}
+            name={m.name}
+            phone={m.phone || ""}
+            gym={gym.name || "PowerGym"}
+            auto={!!item.fresh}
+          />
+        )}
         <div className="fields">
           {["doc", "phone", "email", "emergency", "notes", "at", "trainer"].map(
             (k) =>
