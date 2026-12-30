@@ -1,4 +1,11 @@
 import {
+  normalize,
+  RowMenu,
+  Palette,
+  modalIcons,
+  subtitles,
+} from "./Experience";
+import {
   can,
   Backups,
   SecurityDialog,
@@ -43,6 +50,7 @@ import {
 import * as I from "lucide-react";
 import "@fontsource-variable/inter/index.css";
 import "./style.css";
+import "./polish.css";
 
 type Row = Record<string, any>;
 const native = isTauri();
@@ -129,7 +137,7 @@ const labels: Row = {
   password: "Contraseña",
   physical: "Permitir acceso al progreso físico",
   at: "Registro",
-  status: "Resultado",
+  status: "Estado",
   end: "Vencimiento",
   start: "Inicio",
   used: "Visitas",
@@ -260,16 +268,51 @@ function Table({
     [from, F] = useState(""),
     [to, T] = useState("");
   const keys = cols.split(" ");
-  const data = rows.filter(
-    (x) =>
-      (!from || x.at >= from) &&
-      (!to || x.at < to + " 99") &&
-      keys.some((k) =>
-        String(x[k] ?? "")
-          .toLowerCase()
-          .includes(q.toLowerCase()),
-      ),
+  const [expanded, expand] = useState(false),
+    [conditions, filter] = useState<Record<string, string>>({}),
+    [menu, context] = useState<{
+      x: number;
+      y: number;
+      value: string;
+      key: string;
+    } | null>(null);
+  const temporal = [
+    "measured",
+    "date",
+    "at",
+    "expires",
+    "end",
+    "next",
+    "acquired",
+  ].find((k) => keys.includes(k));
+  const facets = keys.filter((k) =>
+    [
+      "method",
+      "role",
+      "category",
+      "state",
+      "status",
+      "trainer",
+      "supplier",
+      "operator",
+      "plan",
+      "actor",
+      "physical",
+      "author",
+    ].includes(k),
   );
+  const filtered = Object.entries(conditions).filter(([, v]) => v);
+  const count = filtered.length + Number(!!from || !!to);
+  const query = normalize(q);
+  const data = rows.filter((x) => {
+    const day = temporal ? String(x[temporal] || "").slice(0, 10) : "";
+    if ((from || to) && (!day || day < from || (!!to && day > to)))
+      return false;
+    return (
+      filtered.every(([k, v]) => String(x[k] ?? "") === v) &&
+      (!query || keys.some((k) => normalize(x[k]).includes(query)))
+    );
+  });
   const table = useReactTable<Row>({
     data,
     columns: keys.map((k) => ({
@@ -326,10 +369,25 @@ function Table({
     getPaginationRowModel: getPaginationRowModel(),
     autoResetPageIndex: false,
   });
+  useEffect(() => {
+    if (
+      table.getState().pagination.pageIndex >= Math.max(1, table.getPageCount())
+    )
+      table.setPageIndex(0);
+  }, [data.length]);
+  function reset() {
+    Q("");
+    F("");
+    T("");
+    filter({});
+    table.setPageIndex(0);
+  }
   function csv() {
     const content = [
       keys.map((k) => labels[k]),
-      ...data.map((x) => keys.map((k) => x[k])),
+      ...table
+        .getSortedRowModel()
+        .rows.map(({ original: x }) => keys.map((k) => x[k])),
     ]
       .map((row) =>
         row
@@ -355,74 +413,188 @@ function Table({
   return (
     <div className="panel table">
       {!compact && (
-        <div className="tools">
-          <div className="input">
-            <I.Search />
-            <input
-              placeholder="Buscar en la tabla"
-              value={q}
-              onChange={(e) => {
-                Q(e.target.value);
-                table.setPageIndex(0);
-              }}
-            />
+        <>
+          <div className="tools">
+            <div className="input">
+              <I.Search />
+              <input
+                aria-label="Buscar en la tabla"
+                placeholder="Buscar en la tabla"
+                value={q}
+                onChange={(e) => {
+                  Q(e.target.value);
+                  table.setPageIndex(0);
+                }}
+              />
+              {q && (
+                <button title="Borrar búsqueda" onClick={() => Q("")}>
+                  <I.X />
+                </button>
+              )}
+            </div>
+            {(!!temporal || facets.length > 0) && (
+              <button
+                className="btn"
+                aria-expanded={expanded}
+                onClick={() => expand(!expanded)}
+              >
+                <I.SlidersHorizontal />
+                Filtros{count > 0 ? " · " + count : ""}
+              </button>
+            )}
+            {(count > 0 || q) && (
+              <button className="text" onClick={reset}>
+                Limpiar
+              </button>
+            )}
+            <small className="ml-auto" aria-live="polite">
+              {data.length === rows.length
+                ? rows.length
+                : data.length + " de " + rows.length}{" "}
+              {rows.length === 1 ? "registro" : "registros"}
+            </small>
+            <button
+              className="btn"
+              disabled={!data.length}
+              onClick={csv}
+              title="Exportar resultados ordenados"
+            >
+              <I.Download />
+              CSV
+            </button>
           </div>
-          {cols.includes("at ") && (
-            <>
-              <input
-                aria-label="Desde"
-                type="date"
-                value={from}
-                onChange={(e) => {
-                  F(e.target.value);
-                  table.setPageIndex(0);
-                }}
-              />
-              –
-              <input
-                aria-label="Hasta"
-                type="date"
-                value={to}
-                onChange={(e) => {
-                  T(e.target.value);
-                  table.setPageIndex(0);
-                }}
-              />
-            </>
+          {expanded && (
+            <div className="table-filters">
+              {temporal && (
+                <>
+                  <label>
+                    {labels[temporal]} desde
+                    <input
+                      type="date"
+                      value={from}
+                      max={to}
+                      onChange={(e) => {
+                        F(e.target.value);
+                        table.setPageIndex(0);
+                      }}
+                    />
+                  </label>
+                  <label>
+                    Hasta
+                    <input
+                      type="date"
+                      value={to}
+                      min={from}
+                      onChange={(e) => {
+                        T(e.target.value);
+                        table.setPageIndex(0);
+                      }}
+                    />
+                  </label>
+                </>
+              )}
+              {facets.map((k) => (
+                <label key={k}>
+                  {labels[k]}
+                  <select
+                    value={conditions[k] || ""}
+                    onChange={(e) => {
+                      filter({ ...conditions, [k]: e.target.value });
+                      table.setPageIndex(0);
+                    }}
+                  >
+                    <option value="">Todos</option>
+                    {Array.from(
+                      new Set(
+                        rows.map((x) => String(x[k] ?? "")).filter(Boolean),
+                      ),
+                    )
+                      .sort()
+                      .map((v) => (
+                        <option key={v}>{v}</option>
+                      ))}
+                  </select>
+                </label>
+              ))}
+              {from && to && from > to && (
+                <small className="error">
+                  La fecha final debe ser igual o posterior a la inicial.
+                </small>
+              )}
+            </div>
           )}
-          <button className="btn ml-auto" onClick={csv}>
-            <I.Download />
-            CSV
-          </button>
-        </div>
+          {filtered.some(([k]) => !facets.includes(k)) && (
+            <div className="active-filter">
+              {filtered
+                .filter(([k]) => !facets.includes(k))
+                .map(([k, v]) => (
+                  <button
+                    key={k}
+                    className="pill"
+                    onClick={() => filter({ ...conditions, [k]: "" })}
+                  >
+                    {labels[k]} · {v}
+                    <I.X />
+                  </button>
+                ))}
+            </div>
+          )}
+        </>
       )}
       <div className="overflow-auto">
         <table>
           <thead>
             <tr>
               {table.getHeaderGroups()[0].headers.map((h) => (
-                <th key={h.id} onClick={h.column.getToggleSortingHandler()}>
-                  {String(h.column.columnDef.header)}{" "}
-                  {h.column.getIsSorted() === "asc"
-                    ? "↑"
-                    : h.column.getIsSorted()
-                      ? "↓"
-                      : ""}
+                <th
+                  key={h.id}
+                  aria-sort={
+                    h.column.getIsSorted() === "asc"
+                      ? "ascending"
+                      : h.column.getIsSorted()
+                        ? "descending"
+                        : "none"
+                  }
+                >
+                  <button onClick={h.column.getToggleSortingHandler()}>
+                    {String(h.column.columnDef.header)}
+                    {h.column.getIsSorted() === "asc" ? (
+                      <I.ArrowUp />
+                    ) : h.column.getIsSorted() ? (
+                      <I.ArrowDown />
+                    ) : (
+                      <I.ArrowUpDown />
+                    )}
+                  </button>
                 </th>
               ))}
-              {actions && <th />}
+              {actions && <th className="action-col">Acciones</th>}
             </tr>
           </thead>
           <tbody>
             {table.getRowModel().rows.map((row) => (
               <tr key={row.id}>
                 {row.getVisibleCells().map((c) => (
-                  <td key={c.id}>
+                  <td
+                    key={c.id}
+                    data-field={c.column.id}
+                    onContextMenu={(e) => {
+                      const v = c.getValue();
+                      if (compact || v == null || v === "") return;
+                      e.preventDefault();
+                      context({
+                        x: e.clientX,
+                        y: e.clientY,
+                        value: String(v),
+                        key: c.column.id,
+                      });
+                    }}
+                  >
                     {flexRender(c.column.columnDef.cell, c.getContext())}
                   </td>
                 ))}
                 {actions && (
-                  <td>
+                  <td className="action-col">
                     <div className="flex gap-2 justify-end">
                       {actions(row.original)}
                     </div>
@@ -433,22 +605,55 @@ function Table({
           </tbody>
         </table>
       </div>
+      {menu && (
+        <RowMenu
+          menu={menu}
+          close={() => context(null)}
+          filter={() => {
+            filter({ ...conditions, [menu.key]: menu.value });
+            expand(facets.includes(menu.key));
+            table.setPageIndex(0);
+          }}
+        />
+      )}
       {!data.length && (
         <div className="empty">
           <I.Inbox />
-          {q || from || to ? "Sin coincidencias" : empty}
+          <b>{q || count ? "Sin coincidencias" : empty}</b>
+          {!compact && (
+            <small>
+              {q || count
+                ? "Cambia la búsqueda o limpia los filtros para ver todos los registros."
+                : "Los registros aparecerán aquí cuando se guarde la primera operación."}
+            </small>
+          )}
         </div>
       )}
-      {table.getPageCount() > 1 && (
+      {data.length > 10 && (
         <div className="tools justify-end">
-          {table.getState().pagination.pageIndex + 1} / {table.getPageCount()}
+          <select
+            className="mr-auto"
+            aria-label="Filas por página"
+            value={table.getState().pagination.pageSize}
+            onChange={(e) => table.setPageSize(+e.target.value)}
+          >
+            {[10, 25, 50].map((n) => (
+              <option key={n} value={n}>
+                {n} por página
+              </option>
+            ))}
+          </select>
+          Página {table.getState().pagination.pageIndex + 1} de{" "}
+          {table.getPageCount()}
           <button
+            title="Página anterior"
             disabled={!table.getCanPreviousPage()}
             onClick={() => table.previousPage()}
           >
             <I.ChevronLeft />
           </button>
           <button
+            title="Página siguiente"
             disabled={!table.getCanNextPage()}
             onClick={() => table.nextPage()}
           >
@@ -493,18 +698,34 @@ function App() {
     [error, E] = useState(""),
     [busy, B] = useState(false),
     [toast, N] = useState(""),
-    [small, C] = useState(false),
+    [small, C] = useState(localStorage.sidebar === "small"),
     [light, L] = useState(localStorage.theme === "light"),
     [reduce, R] = useState(localStorage.reduce === "1"),
     [period, P] = useState("Hoy"),
     [cam, camera] = useState(false),
     [exit, X] = useState(false),
     [key, K] = useState(""),
-    [query, Q] = useState(""),
+    [tab, setTab] = useState("Resumen"),
+    [discard, askDiscard] = useState(false),
+    [reveal, see] = useState(false),
     [recovery, setRecovery] = useState(false),
     [loginNote, setLoginNote] = useState(""),
     [pupil, selectPupil] = useState(0),
     [receipt, H] = useState<Row>({});
+  const dirty = useRef(false),
+    modalBox = useRef<HTMLDivElement>(null),
+    toastTimer = useRef(0);
+  function dismiss() {
+    if (busy) return;
+    if (
+      dirty.current ||
+      modalBox.current?.querySelector(
+        ".cartline .counter input:not(:placeholder-shown)",
+      )
+    )
+      askDiscard(true);
+    else show();
+  }
   const lock = useRef(false),
     timer = useRef(0),
     scan = useRef<HTMLInputElement>(null);
@@ -710,8 +931,29 @@ function App() {
             res.data.member.find((x: Row) => x.id === res.target),
           );
         else {
-          N(op === "backup" ? res.result : "Cambios guardados");
-          window.setTimeout(() => N(""), op === "backup" ? 10000 : 2600);
+          const saved: Row = {
+            permissions: "Permisos actualizados",
+            open: "Turno abierto",
+            close: "Turno cerrado",
+            progress: "Medición registrada",
+            stock: "Inventario actualizado",
+            change_password: "Contraseña actualizada",
+            reset_password: "Contraseña restablecida",
+            cancel_event: "Sesión cancelada",
+            reserve: v.cancel
+              ? "Reserva cancelada"
+              : res.data.reserve?.[0]?.waiting
+                ? "Miembro en lista de espera"
+                : "Reserva confirmada",
+            session: "Sesión programada",
+            class: "Clase programada",
+          };
+          N(op === "backup" ? res.result : saved[op] || "Cambios guardados");
+          window.clearTimeout(toastTimer.current);
+          toastTimer.current = window.setTimeout(
+            () => N(""),
+            op === "backup" ? 10000 : 2600,
+          );
         }
       }
     } catch (e) {
@@ -733,17 +975,32 @@ function App() {
     return () => clearInterval(clock);
   }, []);
   useEffect(() => {
-    Q("");
+    see(false);
+    dirty.current = false;
+    askDiscard(false);
+    setTab("Resumen");
+    modalBox.current?.scrollTo(0, 0);
     E("");
     if (page !== "access" || !user.id) camera(false);
     if (page === "access" && !modal) scan.current?.focus();
-  }, [modal, page]);
+  }, [modal, page, item.id]);
+  useEffect(() => {
+    document.querySelector(".workspace main")?.scrollTo(0, 0);
+  }, [page]);
   useEffect(() => {
     function keyboard(e: KeyboardEvent) {
       if (!user.id) return;
       if (e.ctrlKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        show("search");
+        if (!modal) show("search");
+      }
+      if (e.ctrlKey && e.key === "Enter" && modal && !discard) {
+        e.preventDefault();
+        modalBox.current
+          ?.querySelector<HTMLButtonElement>(
+            "form button.primary:not([disabled])",
+          )
+          ?.click();
       }
       if (e.key === "F2" && desk && !modal) {
         e.preventDefault();
@@ -752,7 +1009,7 @@ function App() {
     }
     window.addEventListener("keydown", keyboard);
     return () => window.removeEventListener("keydown", keyboard);
-  }, [user.id, modal]);
+  }, [user.id, modal, discard]);
   const btn = (
     action: string,
     label?: string,
@@ -842,7 +1099,7 @@ function App() {
           clear={() => E("")}
           busy={busy}
           submit={submit}
-          close={() => show()}
+          close={dismiss}
         />
       );
     return (
@@ -851,6 +1108,16 @@ function App() {
           {forms[op][1].split(" ").map((k) => (
             <label key={k}>
               {k === "name" ? "Usuario" : labels[k]}
+              {k === "password" && (
+                <button
+                  className="reveal"
+                  type="button"
+                  title={reveal ? "Ocultar contraseña" : "Mostrar contraseña"}
+                  onClick={() => see(!reveal)}
+                >
+                  {reveal ? <I.EyeOff /> : <I.Eye />}
+                </button>
+              )}
               <input
                 required
                 name={k}
@@ -976,6 +1243,9 @@ function App() {
               {visits.length === 1
                 ? "1 entrada registrada"
                 : visits.length + " entradas registradas"}
+              {visits.length > 0 &&
+                " · Mayor afluencia desde las " +
+                  hours.reduce((a, b) => (a.count >= b.count ? a : b)).label}
             </small>
             <div className="graph">
               <ResponsiveContainer>
@@ -1010,6 +1280,8 @@ function App() {
                   <Bar
                     name="Entradas"
                     dataKey="count"
+                    isAnimationActive={!reduce}
+                    animationDuration={220}
                     fill="var(--green)"
                     radius={[6, 6, 0, 0]}
                     maxBarSize={36}
@@ -1091,6 +1363,86 @@ function App() {
     machine: "service",
     class: sport ? "class" : "",
   };
+  function overview() {
+    const stats: Record<string, () => [string, number][]> = {
+      member: () => [
+        ["Miembros", members.length],
+        ["Activos", active.length],
+        ["Por vencer", due.length],
+        ["Sin plan", members.filter((m) => !m.plan).length],
+      ],
+      machine: () => [
+        ["Equipos", list("machine").length],
+        [
+          "En mantenimiento",
+          list("machine").filter((m) => m.state === "En mantenimiento").length,
+        ],
+        [
+          "Revisión pendiente",
+          list("machine").filter((m) => m.next && m.next <= today).length,
+        ],
+      ],
+      product: () => [
+        ["Productos", list("product").length],
+        [
+          "Stock bajo",
+          list("product").filter((x) => x.available <= x.min).length,
+        ],
+        [
+          "Unidades vencidas",
+          list("product").reduce((v, p) => v + p.qty - p.available, 0),
+        ],
+        ["Proveedores", list("supplier").length],
+      ],
+      class: () => [
+        [
+          "Sesiones de hoy",
+          list("class").filter((x) => !x.cancelled && x.date.startsWith(today))
+            .length,
+        ],
+        [
+          "Reservas de hoy",
+          list("reserve").filter(
+            (x) => !x.cancelled && !x.waiting && x.date.startsWith(today),
+          ).length,
+        ],
+        [
+          "En espera hoy",
+          list("reserve").filter(
+            (x) => !x.cancelled && x.waiting && x.date.startsWith(today),
+          ).length,
+        ],
+      ],
+      user: () => [
+        ["Cuentas", list("user").length],
+        ["Habilitadas", list("user").filter((x) => !x.disabled).length],
+        ["Deshabilitadas", list("user").filter((x) => x.disabled).length],
+      ],
+      routine: () => [
+        ["Rutinas", list("routine").length],
+        [
+          "Alumnos con rutina",
+          new Set(list("routine").map((x) => x.member)).size,
+        ],
+      ],
+      plan: () => [
+        ["Planes", list("plan").length],
+        ["Contratos activos", subs.filter((x) => x.active).length],
+        ["Con saldo", subs.filter((x) => !x.cancel && x.price > x.paid).length],
+      ],
+    };
+    if (!stats[page]) return null;
+    return (
+      <div className="overview">
+        {stats[page]().map(([k, v]) => (
+          <div key={k}>
+            <b>{v}</b>
+            <small>{k}</small>
+          </div>
+        ))}
+      </div>
+    );
+  }
   function content() {
     const edit = (x: Row) => btn(page, "Editar", x);
     const table = (rows: Row[], cols: string, actions?: any) => (
@@ -1139,7 +1491,9 @@ function App() {
                   </div>
                   <strong>{money(p.price)}</strong>
                   <p>
-                    {p.days} días · {p.limit || "Sin límite de"} visitas ·{" "}
+                    {p.days} {p.days === 1 ? "día" : "días"} ·{" "}
+                    {p.limit || "Sin límite de"}{" "}
+                    {p.limit === 1 ? "visita" : "visitas"} ·{" "}
                     {p.family_limit > 1
                       ? `Hasta ${p.family_limit} integrantes`
                       : "Individual"}
@@ -1292,7 +1646,17 @@ function App() {
                 ],
               ])
             ) : (
-              <section className="panel">Caja cerrada</section>
+              <section className="panel closed-shift">
+                <i>
+                  <I.LockKeyhole />
+                </i>
+                <div>
+                  <h2>Caja cerrada</h2>
+                  <small>
+                    Abre un turno para registrar cobros y movimientos.
+                  </small>
+                </div>
+              </section>
             )}
             <h2>Movimientos</h2>
             {table(
@@ -1561,7 +1925,19 @@ function App() {
                   )}
                 <button
                   className="btn"
-                  onClick={() => run("toggle", { id: x.id })}
+                  onClick={() =>
+                    show("confirm", {
+                      op: "toggle",
+                      payload: { id: x.id },
+                      name: x.name,
+                      action: x.disabled
+                        ? "Habilitar cuenta"
+                        : "Deshabilitar cuenta",
+                      description: x.disabled
+                        ? "La cuenta podrá volver a iniciar sesión."
+                        : "La cuenta perderá acceso. Su historial se conservará.",
+                    })
+                  }
                 >
                   {x.disabled ? "Habilitar" : "Deshabilitar"}
                 </button>
@@ -1788,8 +2164,21 @@ function App() {
         list(k).filter((x) =>
           k === "sub" ? belongs(x, m.id) : x.member === m.id,
         );
+    const sections = [
+      "Resumen",
+      ...(desk ? ["Pagos", "Asistencia"] : []),
+      ...(sport ? ["Rutinas"] : []),
+      ...(user.physical ? ["Progreso"] : []),
+    ];
+    const currentPlan = own("sub").find((a) => a.active),
+      left = currentPlan
+        ? Math.max(
+            0,
+            (Date.parse(currentPlan.end) - Date.parse(today)) / 86400000,
+          )
+        : 0;
     return (
-      <div className="stack">
+      <div className="stack member-profile">
         <div className="row">
           <div className="flex items-center gap-4">
             {media.photo ? (
@@ -1811,87 +2200,150 @@ function App() {
             </div>
           )}
         </div>
-        <div className="fields">
-          {["doc", "phone", "email", "emergency", "notes", "at", "trainer"].map(
-            (k) =>
-              m[k] ? (
-                <div key={k}>
-                  <small>{labels[k]}</small>
-                  <div>
-                    {k === "at"
-                      ? date(m.at)
-                      : k === "trainer"
-                        ? get("trainer", m.trainer).name
-                        : m[k]}
-                  </div>
-                </div>
-              ) : null,
-          )}
-          {media.file && (
-            <a download="adjunto.pdf" href={media.file}>
-              Descargar PDF
-            </a>
-          )}
+        <div className="profile-tabs">
+          {sections.map((t) => (
+            <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>
+              {t}
+            </button>
+          ))}
         </div>
-        {desk && (
+        {tab === "Resumen" && (
           <>
-            <div className="row">
-              <h2>Membresías</h2>
-              {btn("subscribe", "Asignar o renovar", { member: m.id })}
+            {currentPlan && (
+              <div className="validity">
+                <div className="row">
+                  <b>{currentPlan.name}</b>
+                  <span>
+                    {!left
+                      ? "Vence hoy"
+                      : left === 1
+                        ? "Vence mañana"
+                        : left + " días restantes"}
+                  </span>
+                </div>
+                <progress
+                  value={1 + left}
+                  max={
+                    1 +
+                    (Date.parse(currentPlan.end) -
+                      Date.parse(currentPlan.start)) /
+                      86400000
+                  }
+                />
+                <small>
+                  Vigente hasta el {date(currentPlan.end)} · {currentPlan.used}{" "}
+                  {currentPlan.used === 1 ? "visita" : "visitas"}
+                  {currentPlan.limit ? " de " + currentPlan.limit : ""}
+                </small>
+              </div>
+            )}
+            <div className="fields">
+              {[
+                "doc",
+                "phone",
+                "email",
+                "emergency",
+                "notes",
+                "at",
+                "trainer",
+              ].map((k) =>
+                m[k] ? (
+                  <div key={k}>
+                    <small>{labels[k]}</small>
+                    <div>
+                      {k === "at"
+                        ? date(m.at)
+                        : k === "trainer"
+                          ? get("trainer", m.trainer).name
+                          : m[k]}
+                    </div>
+                  </div>
+                ) : null,
+              )}
+              {media.file && (
+                <a download="adjunto.pdf" href={media.file}>
+                  Descargar PDF
+                </a>
+              )}
             </div>
-            {own("sub").map((a) => (
-              <div key={a.id} className="panel">
-                <b>{a.name}</b> · {date(a.start)} — {date(a.end)} · {a.used}{" "}
-                visitas{" "}
-                {a.members?.length > 1
-                  ? `· ${a.members.length} integrantes`
-                  : ""}
-                {a.members?.length > 1 && (
-                  <p>
-                    Familia ·{" "}
-                    {a.members
-                      .map((id: number) => get("member", id).name)
-                      .join(", ")}
-                  </p>
-                )}
-                <p>
-                  {a.member === m.id
-                    ? "Saldo " + money(a.price - a.paid)
-                    : "Titular · " + get("member", a.member).name}{" "}
-                  {a.cancel ? " · Cancelada · " + a.cancel : ""}
-                </p>
-                {a.member !== m.id && (
-                  <button
-                    className="btn"
-                    onClick={() => show("profile", get("member", a.member))}
-                  >
-                    Ver titular
-                  </button>
-                )}
-                {!a.cancel && a.member === m.id && (
-                  <div className="flex gap-2">
-                    {a.price > a.paid && btn("pay", "Abonar", a)}
-                    {can(user, "freeze") && (a.active || a.freeze) && (
+            {desk && (
+              <>
+                <div className="row">
+                  <h2>Membresías</h2>
+                  {btn("subscribe", "Asignar o renovar", { member: m.id })}
+                </div>
+                {own("sub").map((a) => (
+                  <div key={a.id} className="panel">
+                    <b>{a.name}</b> · {date(a.start)} — {date(a.end)} · {a.used}{" "}
+                    {a.used === 1 ? "visita" : "visitas"}{" "}
+                    {a.members?.length > 1
+                      ? `· ${a.members.length} integrantes`
+                      : ""}
+                    {a.members?.length > 1 && (
+                      <p>
+                        Familia ·{" "}
+                        {a.members
+                          .map((id: number) => get("member", id).name)
+                          .join(", ")}
+                      </p>
+                    )}
+                    <p>
+                      {a.member === m.id
+                        ? "Saldo " + money(a.price - a.paid)
+                        : "Titular · " + get("member", a.member).name}{" "}
+                      {a.cancel ? " · Cancelada · " + a.cancel : ""}
+                    </p>
+                    {a.member !== m.id && (
                       <button
                         className="btn"
-                        disabled={busy}
-                        onClick={() => run("freeze", a)}
+                        onClick={() => show("profile", get("member", a.member))}
                       >
-                        {a.freeze ? "Reactivar" : "Congelar"}
+                        Ver titular
                       </button>
                     )}
-                    {btn("cancel", "Cancelar plan", a)}
+                    {!a.cancel && a.member === m.id && (
+                      <div className="flex gap-2">
+                        {a.price > a.paid && btn("pay", "Abonar", a)}
+                        {can(user, "freeze") && (a.active || a.freeze) && (
+                          <button
+                            className="btn"
+                            disabled={busy}
+                            onClick={() =>
+                              show("confirm", {
+                                op: "freeze",
+                                payload: a,
+                                name: m.name + " · " + a.name,
+                                action: a.freeze
+                                  ? "Reactivar membresía"
+                                  : "Congelar membresía",
+                                description: a.freeze
+                                  ? "Se reanudará la vigencia del plan."
+                                  : "Se suspenderá el acceso de los integrantes de este plan.",
+                              })
+                            }
+                          >
+                            {a.freeze ? "Reactivar" : "Congelar"}
+                          </button>
+                        )}
+                        {btn("cancel", "Cancelar plan", a)}
+                      </div>
+                    )}
                   </div>
+                ))}
+                {!own("sub").length && (
+                  <small>Todavía no hay un plan asignado.</small>
                 )}
-              </div>
-            ))}
-            <h2>Pagos</h2>
-            <Table compact rows={own("payment")} cols="at name amount method" />
-            <h2>Asistencia</h2>
-            <Table compact rows={own("access")} cols="at status reason" />
+              </>
+            )}
           </>
         )}
-        {sport && (
+        {desk && tab === "Pagos" && (
+          <Table compact rows={own("payment")} cols="at name amount method" />
+        )}
+        {desk && tab === "Asistencia" && (
+          <Table compact rows={own("access")} cols="at status reason" />
+        )}
+        {sport && tab === "Rutinas" && (
           <>
             <h2>Rutinas</h2>
             <Table
@@ -1902,7 +2354,7 @@ function App() {
             />
           </>
         )}
-        {user.physical && (
+        {user.physical && tab === "Progreso" && (
           <>
             <Evolution records={own("progress")} />
             <Table
@@ -1919,6 +2371,25 @@ function App() {
     );
   }
   function dialog() {
+    if (modal === "confirm")
+      return (
+        <div className="stack">
+          <b>{item.name}</b>
+          <p>{item.description}</p>
+          <div className="actions">
+            <button className="btn" onClick={() => show()}>
+              Volver
+            </button>
+            <button
+              className="btn primary"
+              disabled={busy}
+              onClick={() => run(item.op, item.payload)}
+            >
+              {item.action}
+            </button>
+          </div>
+        </div>
+      );
     if (securityTitles[modal])
       return (
         <SecurityDialog
@@ -1939,7 +2410,7 @@ function App() {
           history={list("routine")}
           run={run}
           busy={busy}
-          close={() => show()}
+          close={dismiss}
           error={error}
         />
       );
@@ -1994,7 +2465,7 @@ function App() {
           error={error}
           run={run}
           clear={() => E("")}
-          close={() => show()}
+          close={dismiss}
         />
       );
     if (forms[modal]) return form(modal);
@@ -2003,37 +2474,13 @@ function App() {
         return profile();
       case "search":
         return (
-          <>
-            <input
-              autoFocus
-              placeholder="Buscar módulos o miembros"
-              value={query}
-              onChange={(e) => Q(e.target.value)}
-            />
-            {[
-              ...allowed.map((k) => ({
-                name: pages[k][0],
-                doc: "",
-                click: () => go(k),
-              })),
-              ...members.map((m) => ({
-                name: m.name,
-                doc: m.doc,
-                click: () => show("profile", m),
-              })),
-            ]
-              .filter((x) =>
-                (x.name + " " + (x.doc || ""))
-                  .toLowerCase()
-                  .includes(query.toLowerCase()),
-              )
-              .slice(0, 25)
-              .map((x, i) => (
-                <button className="option" key={i} onClick={x.click}>
-                  {x.name} <small>{x.doc}</small>
-                </button>
-              ))}
-          </>
+          <Palette
+            pages={pages}
+            allowed={allowed}
+            members={members}
+            go={go}
+            profile={(m) => show("profile", m)}
+          />
         );
       case "card": {
         const person = members.find((m) => m.id === item.id);
@@ -2149,7 +2596,9 @@ function App() {
         );
     }
   }
+  const ModalIcon = modalIcons[modal] || pages[page][1];
   const title: Row = {
+    confirm: item.action,
     ...securityTitles,
     profile: "Perfil del miembro",
     workout: "Rutina semanal",
@@ -2194,7 +2643,16 @@ function App() {
             </section>
             <article>
               {snap.setup === undefined ? (
-                <div className="skeleton">{error || "Iniciando PowerGym…"}</div>
+                <div className="skeleton" role="status">
+                  {error || (
+                    <>
+                      <span>Iniciando PowerGym…</span>
+                      <div />
+                      <div />
+                      <div />
+                    </>
+                  )}
+                </div>
               ) : (
                 <>
                   <i>
@@ -2320,6 +2778,8 @@ function App() {
                       {group !== pages[allowed[i - 1]]?.[2] && <h4>{group}</h4>}
                       <button
                         className={page === k ? "selected" : ""}
+                        aria-current={page === k ? "page" : undefined}
+                        aria-label={name}
                         title={name}
                         onClick={() => go(k)}
                       >
@@ -2334,7 +2794,7 @@ function App() {
                 <i>{user.name[0].toUpperCase()}</i>
                 <div>
                   <b>{user.name}</b>
-                  <small>{user.role}</small>
+                  <small title={user.role}>{user.role}</small>
                 </div>
                 <button title="Cerrar sesión" onClick={() => run("logout")}>
                   <I.LogOut />
@@ -2345,11 +2805,14 @@ function App() {
               <header>
                 <button
                   title="Alternar barra lateral"
-                  onClick={() => C(!small)}
+                  onClick={() => {
+                    localStorage.sidebar = small ? "full" : "small";
+                    C(!small);
+                  }}
                 >
                   <I.PanelLeft />
                 </button>
-                <span>{gym.name}</span>
+                <span>{pages[page][2]}</span>
                 <I.ChevronRight size={14} />
                 <b>{pages[page][0]}</b>
                 {user.role !== "Quiosco" && (
@@ -2383,6 +2846,7 @@ function App() {
                 </button>
               </header>
               <motion.article
+                data-page={page}
                 key={page}
                 initial={reduce ? false : { opacity: 0, y: 5 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -2392,12 +2856,13 @@ function App() {
                   <div>
                     <h1>{pages[page][0]}</h1>
                     <small className="capitalize">
-                      {new Date().toLocaleDateString("es-CO", {
-                        weekday: "long",
-                        day: "numeric",
-                        month: "long",
-                        year: "numeric",
-                      })}
+                      {subtitles[page] ||
+                        new Date().toLocaleDateString("es-CO", {
+                          weekday: "long",
+                          day: "numeric",
+                          month: "long",
+                          year: "numeric",
+                        })}
                     </small>
                   </div>
                   <div className="flex gap-3">
@@ -2420,17 +2885,34 @@ function App() {
                     Falló la copia de seguridad. Revisar configuración
                   </button>
                 )}
+                {overview()}
                 {content()}
               </motion.article>
             </main>
             <Dialog.Root
               open={!!modal}
               onOpenChange={(open) => {
-                if (!open) show();
+                if (!open) dismiss();
               }}
             >
               <Dialog.Overlay className="overlay" />
               <Dialog.Content
+                ref={modalBox}
+                data-modal={modal}
+                onChangeCapture={(e) => {
+                  if (
+                    (e.target as HTMLElement).closest("form") &&
+                    modal !== "reserve" &&
+                    modal !== "sale"
+                  )
+                    dirty.current = true;
+                }}
+                onEscapeKeyDown={(e) => {
+                  if (discard) {
+                    e.preventDefault();
+                    askDiscard(false);
+                  }
+                }}
                 aria-describedby={undefined}
                 className={
                   "modal " +
@@ -2443,6 +2925,11 @@ function App() {
               >
                 <div className="row">
                   <Dialog.Title>
+                    {modal !== "result" && (
+                      <i>
+                        <ModalIcon />
+                      </i>
+                    )}
                     {title[modal] ||
                       (item.kind === modal
                         ? "Editar " +
@@ -2463,19 +2950,39 @@ function App() {
                     <I.X />
                   </Dialog.Close>
                 </div>
-                {dialog()}
+                {discard && (
+                  <div className="discard" role="alert">
+                    <span>Hay cambios sin guardar.</span>
+                    <button
+                      className="btn"
+                      autoFocus
+                      onClick={() => askDiscard(false)}
+                    >
+                      Seguir editando
+                    </button>
+                    <button className="btn danger" onClick={() => show()}>
+                      Descartar
+                    </button>
+                  </div>
+                )}
+                <div className="dialog-body" inert={discard}>
+                  {dialog()}
+                </div>
                 {!forms[modal] && error && <p className="error">{error}</p>}
               </Dialog.Content>
             </Dialog.Root>
-            {(toast || (error && !modal)) && (
+            {!modal && (toast || error) && (
               <div
-                className="toast"
+                role="status"
+                className={"toast " + (error ? "failed" : "")}
                 onClick={() => {
                   E("");
                   N("");
                 }}
               >
+                {error ? <I.CircleAlert /> : <I.CircleCheck />}
                 {error || toast}
+                <I.X />
               </div>
             )}
           </div>

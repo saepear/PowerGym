@@ -40,17 +40,29 @@ export function MemberQr({
       }
     } catch {}
     try {
-      if (native) await invoke("open_chat", { phone: digits });
-      else
+      if (native) {
+        await invoke("open_chat", {
+          member: id,
+          token,
+          png: canvas.current.toDataURL("image/png").split(",")[1],
+        });
+        setNote(
+          "Revisa el destinatario y la imagen en WhatsApp Web. Si no aparece el adjunto, " +
+            (copied ? "pega con Ctrl+V." : "descarga el QR y adjúntalo."),
+        );
+        return;
+      } else
         window.open("https://wa.me/" + digits, "_blank", "noopener,noreferrer");
       setNote(
         copied
           ? "QR copiado. Pégalo con Ctrl+V en el chat y confirma el envío."
           : "Descarga el QR y adjúntalo al chat.",
       );
-    } catch {
+    } catch (e) {
       setNote(
-        "No se pudo abrir el chat. Descarga el QR y compártelo manualmente.",
+        typeof e === "string"
+          ? e
+          : "No se pudo abrir el chat. Descarga el QR y compártelo manualmente.",
       );
     } finally {
       setBusy(false);
@@ -84,7 +96,7 @@ export function MemberQr({
       <small role="status">
         {note ||
           (digits
-            ? "Se copiará el QR y se abrirá el chat de +" + digits + "."
+            ? "WhatsApp Web · +" + digits + ". Confirma el envío en el chat."
             : "Agrega un teléfono válido al perfil para compartir el carné.")}
       </small>
     </>

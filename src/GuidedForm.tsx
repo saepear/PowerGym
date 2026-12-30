@@ -1,3 +1,4 @@
+import { ChoiceSearch } from "./Experience";
 import { useState, type FormEventHandler } from "react";
 import { ArrowRight, Info, AlertTriangle, Check } from "lucide-react";
 type Row = Record<string, any>;
@@ -517,9 +518,25 @@ export function GuidedForm({
   if (cashRequired && !shift)
     warning = "Abre un turno en Caja antes de registrar un cobro o movimiento.";
   const single = guide.steps.length === 1;
+  const [focused, focus] = useState("");
+  const currentStep = guide.steps.reduce(
+    (previous, [key], i) =>
+      fields.split(" ").findIndex((f) => f.replace("?", "") === key) <=
+      fields.split(" ").findIndex((f) => f.replace("?", "") === focused)
+        ? i
+        : previous,
+    0,
+  );
   return (
     <form
       className="flow"
+      onFocus={(e) => {
+        const k = e.target
+          .closest("label")
+          ?.querySelector("[name]")
+          ?.getAttribute("name");
+        if (k) focus(k);
+      }}
       onSubmit={(e) => {
         if (warning) e.preventDefault();
         else submit(e);
@@ -538,13 +555,30 @@ export function GuidedForm({
           }}
         >
           {guide.steps.map(([key, title, help], i) => (
-            <div className="guided-step" key={key}>
+            <button
+              type="button"
+              className="guided-step"
+              data-current={i === currentStep}
+              key={key}
+              onClick={(e) => {
+                const el = e.currentTarget.form?.elements.namedItem(
+                  key,
+                ) as HTMLElement;
+                const target = el
+                  ?.closest("label")
+                  ?.querySelector<HTMLElement>(
+                    "input:not([type=hidden]),textarea,select",
+                  );
+                target?.focus();
+                target?.scrollIntoView({ block: "nearest" });
+              }}
+            >
               <b>{i + 1}</b>
               <span>
                 <strong>{title}</strong>
                 <small>{help}</small>
               </span>
-            </div>
+            </button>
           ))}
         </div>
       )}
@@ -693,6 +727,20 @@ export function GuidedForm({
                     Pago total
                   </button>
                 </div>
+              ) : related &&
+                choices.length > 8 &&
+                ["member", "class", "trainer", "machine"].includes(k) ? (
+                <ChoiceSearch
+                  items={choices}
+                  caption={caption}
+                  value={values[k]}
+                  name={k}
+                  required={!optional}
+                  onChange={(id) => {
+                    clear();
+                    setValues({ ...values, [k]: id });
+                  }}
+                />
               ) : choices ? (
                 <select {...props}>
                   <option value="">
@@ -721,6 +769,24 @@ export function GuidedForm({
                     </option>
                   ))}
                 </select>
+              ) : type === "file" ? (
+                <span className="attach-file">
+                  <b>Elegir {k === "photo" ? "foto" : "PDF"}</b>
+                  <small>
+                    {String(values[k] || "")
+                      .split(/[\\/]/)
+                      .pop() || "Sin archivo"}
+                  </small>
+                  <input
+                    {...props}
+                    type="file"
+                    accept={
+                      k === "photo"
+                        ? "image/png,image/jpeg,image/webp"
+                        : "application/pdf"
+                    }
+                  />
+                </span>
               ) : ["details", "notes", "benefits"].includes(k) ||
                 op === "cancel" ? (
                 <textarea
@@ -773,14 +839,20 @@ export function GuidedForm({
                   step={op === "progress" ? 0.1 : undefined}
                   minLength={k === "password" ? 10 : undefined}
                   placeholder={
-                    k === "code" && op === "promo" ? "Código único" : hints[k]
-                  }
-                  accept={
-                    k === "photo"
-                      ? "image/png,image/jpeg,image/webp"
-                      : k === "file"
-                        ? "application/pdf"
-                        : undefined
+                    k === "code" && op === "promo"
+                      ? "Código único"
+                      : hints[k] ||
+                        (
+                          {
+                            phone: "Número de contacto",
+                            email: "nombre@correo.com",
+                            doc: "Número de documento",
+                            name:
+                              op === "member"
+                                ? "Nombres y apellidos"
+                                : undefined,
+                          } as Row
+                        )[k]
                   }
                 />
               )}

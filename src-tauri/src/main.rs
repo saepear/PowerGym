@@ -1080,14 +1080,40 @@ fn inside_slice(data: &V, id: i64) -> bool {
 }
 
 #[tauri::command]
-async fn execute(state: tauri::State<'_, Mutex<Gym>>, op: String, v: V) -> Result<V> {
-    state.lock().await.run(&op, v).await
+async fn execute(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Mutex<Gym>>,
+    op: String,
+    v: V,
+) -> Result<V> {
+    if window.label() != "main" {
+        return Err("Acceso restringido".into());
+    }
+    let result = state.lock().await.run(&op, v).await?;
+    if op == "logout" || op == "restore" || op == "revoke_qr" || op == "issue_qr" {
+        if let Some(chat) = window.get_webview_window("whatsapp") {
+            let _ = chat.destroy();
+        }
+    }
+    Ok(result)
 }
 
 #[tauri::command]
-async fn open_chat(state: tauri::State<'_, Mutex<Gym>>, phone: String) -> Result<()> {
-    if !(7..=15).contains(&phone.len()) || !phone.bytes().all(|c| c.is_ascii_digit()) {
-        return Err("Teléfono no válido".into());
+async fn open_chat(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Mutex<Gym>>,
+    member: i64,
+    token: String,
+    png: String,
+) -> Result<()> {
+    if window.label() != "main"
+        || !png.starts_with("iVBORw0KGgo")
+        || png.len() > 250000
+        || !png
+            .bytes()
+            .all(|x| x.is_ascii_alphanumeric() || b"+/=".contains(&x))
+    {
+        return Err("Imagen inválida".into());
     }
     let mut gym = state.lock().await;
     let uid = gym.user;
@@ -1103,24 +1129,75 @@ async fn open_chat(state: tauri::State<'_, Mutex<Gym>>, phone: String) -> Result
     {
         return Err("Operación no permitida".into());
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("rundll32.exe")
-            .creation_flags(0x08000000)
-            .args([
-                "url.dll,FileProtocolHandler",
-                &format!("https://wa.me/{phone}"),
-            ])
-            .spawn()
+    let record: String =
+        sqlx::query_scalar("SELECT data FROM records WHERE id=? AND kind='member'")
+            .bind(member)
+            .fetch_one(&mut gym.db)
+            .await
             .map_err(err)?;
+    let person: V = serde_json::from_str(&record).map_err(err)?;
+    if token.is_empty() || s(&person, "qr") != token {
+        return Err("El carné ha cambiado. Abre el perfil de nuevo".into());
+    }
+    let mut phone: String = s(&person, "phone")
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect();
+    if phone.len() == 10 && phone.starts_with('3') {
+        phone.insert_str(0, "57")
+    }
+    if !(7..=15).contains(&phone.len()) {
+        return Err("Revisa el teléfono del miembro".into());
+    }
+    if let Some(chat) = window.get_webview_window("whatsapp") {
+        let _ = chat.set_focus();
+        return Err("Cierra el chat anterior antes de preparar otro carné".into());
+    }
+    let caption = format!(
+        "PowerGym · Tu carné de acceso · {}",
+        &security::token()[..8]
+    );
+    let mut url = tauri::Url::parse("https://web.whatsapp.com/send").map_err(err)?;
+    url.query_pairs_mut()
+        .append_pair("phone", &phone)
+        .append_pair("text", &caption);
+    let script = format!(
+        "({})({});",
+        include_str!("whatsapp.js"),
+        json!({"caption":caption,"phone":phone,"png":png})
+    );
+    let profile = window
+        .path()
+        .app_local_data_dir()
+        .map_err(err)?
+        .join(format!("Chat-{uid}"));
+    std::fs::create_dir_all(&profile).map_err(err)?;
+    let app = window.app_handle().clone();
+    drop(gym);
+    tauri::WebviewWindowBuilder::new(&app, "whatsapp", tauri::WebviewUrl::External(url))
+        .title(format!(
+            "PowerGym · WhatsApp +{phone} · Revisa el destinatario y la imagen antes de enviar"
+        ))
+        .inner_size(1100., 800.)
+        .data_directory(profile)
+        .on_navigation(|u| u.origin().ascii_serialization() == "https://web.whatsapp.com")
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+        .initialization_script(script)
+        .build()
+        .map_err(err)?;
+    let mut gym = state.lock().await;
+    if gym.user != uid {
+        if let Some(chat) = app.get_webview_window("whatsapp") {
+            let _ = chat.destroy();
+        }
+        return Err("La sesión ha cambiado".into());
     }
     security::log(
         &mut gym.db,
         s(&me, "name"),
         "chat",
-        "Apertura de chat para compartir carné",
-        uid,
+        "Apertura de WhatsApp para preparar carné",
+        member,
     )
     .await
 }
@@ -1153,6 +1230,13 @@ fn main() {
             }
             app.manage(Mutex::new(gym));
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(chat) = window.get_webview_window("whatsapp") {
+                    let _ = chat.destroy();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![execute, open_chat])
         .run(tauri::generate_context!())

@@ -13,9 +13,20 @@ Versión piloto para un equipo con WebView2. Los montos se registran en pesos co
 7. Para abrir el punto de venta, crea los productos y registra sus unidades en Inventario. Consulta el flujo comercial más abajo.
 8. El administrador crea y deshabilita cuentas. Los entrenadores necesitan una ficha vinculada. El permiso de progreso físico se gestiona por cuenta.
 
+## Fase 10 · Navegación y formularios
+
+- Usa **Ctrl + K** para buscar un módulo o miembro por nombre, documento o teléfono. Selecciona con las flechas y pulsa Enter.
+- En las tablas, combina filtros, ordena por encabezado y haz clic derecho en una celda para copiar su valor o filtrar por él. La exportación CSV conserva los filtros y el orden.
+- Los pasos de los formularios guiados llevan al campo correspondiente. **Ctrl + Enter** permite confirmar el formulario. Al cerrar con cambios pendientes se puede seguir editando o descartarlos.
+- En el perfil, las pestañas de pagos, asistencia, rutinas y progreso dependen de los permisos de la cuenta.
+
 ## Carnés y seguimiento
 
-En Carné QR puedes descargar el código revocable o abrir WhatsApp. El envío requiere pegar o adjuntar la imagen y confirmar en el chat. La cámara se activa de forma manual en Control de acceso y solo reconoce carnés de PowerGym. Los documentos se introducen por separado.
+En **Miembros → Ver perfil → Carné QR** puedes descargar el código revocable. En Windows, **Abrir WhatsApp** abre WhatsApp Web con el teléfono del miembro e intenta adjuntar la imagen al borrador. Vincula la cuenta la primera vez. La sesión se conserva por usuario de PowerGym en el perfil local de Windows. Desvincula la cuenta desde WhatsApp si vas a ceder el equipo. Revisa el número y la imagen antes de pulsar Enviar. PowerGym nunca pulsa Enviar.
+
+El adjunto depende de la interfaz de WhatsApp Web. Si la imagen no aparece después de iniciar sesión, vuelve a abrir el chat o pega el QR con **Ctrl + V**. Si falla el portapapeles, adjunta el PNG descargado. En la vista previa del navegador se usa el [enlace de chat de WhatsApp](https://faq.whatsapp.com/5913398998672934) y se pega la imagen manualmente.
+
+La cámara se activa de forma manual en Control de acceso y solo reconoce carnés de PowerGym. Los documentos se introducen por separado.
 
 Desde **Miembros → Ver perfil → Carné QR**, el administrador o recepción pueden generar, imprimir, reemplazar y revocar el código. Cada persona del grupo familiar tiene su propio carné. El QR contiene un identificador aleatorio que funciona con un lector configurado como teclado con Intro. El documento y la tarjeta siguen siendo válidos por separado. Trata el carné como personal, ya que una copia del código también puede identificar al miembro. Reemplázalo en caso de pérdida.
 
@@ -68,7 +79,7 @@ Los archivos `.pgbak` nuevos usan [DPAPI de Windows](https://learn.microsoft.com
 - `npm run tauri dev` abre la aplicación nativa y utiliza el directorio local de la aplicación.
 - `npm run dev` ofrece una vista temporal en localhost, puerto 5173, con el motor Rust en memoria. El proceso se comparte entre pestañas. No uses información real. Detén el servidor para reiniciar el entorno.
 - `npm test` prueba operaciones y restauración en Rust. Con una vista temporal recién iniciada y Chromium de Playwright instalado, `npm run check:ui` recorre el flujo de recepción, caja, inventario, ventas, agenda, rutinas, mediciones, permisos deportivos y quiosco. Los datos de prueba están aislados de la base nativa.
-- `npm run desktop` compila la interfaz y el ejecutable en `src-tauri/target/release/powergym.exe`. La copia de la raíz corresponde a la fase 9. El binario no está firmado.
+- `npm run desktop` compila la interfaz y el ejecutable en `src-tauri/target/release/powergym.exe`. La copia de la raíz corresponde a la fase 10. El binario no está firmado.
 
 ## Alcance pendiente
 

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 import jsQR from "jsqr";
 const browser = await chromium.launch();
@@ -122,6 +123,61 @@ try {
       window.testChat === "https://wa.me/573000000000" &&
       window.testCopy?.size > 0,
   );
+  // Exercise the native injection in an isolated page without contacting WhatsApp.
+  const fixture = await browser.newPage();
+  const caption = "PowerGym · Tu carné de acceso · B17ACD01";
+  const phone = "573000000000";
+  await fixture.route("**/*", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: '<main id="main"><footer><div contenteditable="true" role="textbox">Otro chat</div></footer></main>',
+    }),
+  );
+  await fixture.goto(
+    "https://web.whatsapp.com/send?" +
+      new URLSearchParams({ phone, text: caption }),
+  );
+  await fixture.evaluate(() => {
+    window.received = [];
+    document.addEventListener("paste", (e) => {
+      const file = e.clipboardData.files[0];
+      const reader = new FileReader();
+      reader.onload = () => window.received.push([file.name, reader.result]);
+      reader.readAsDataURL(file);
+    });
+  });
+  const imageData = await page.evaluate(
+    async () =>
+      new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.readAsDataURL(window.testCopy);
+      }),
+  );
+  const script = readFileSync(
+    new URL("./src-tauri/src/whatsapp.js", import.meta.url),
+    "utf8",
+  );
+  await fixture.addScriptTag({
+    content:
+      "(" +
+      script +
+      "\n)(" +
+      JSON.stringify({ phone, caption, png: imageData.split(",")[1] }) +
+      ");",
+  });
+  await fixture.waitForTimeout(650);
+  if (await fixture.evaluate(() => window.received.length))
+    throw Error("Chat equivocado");
+  await fixture.locator("[role=textbox]").fill(caption);
+  await fixture.waitForFunction(() => window.received.length);
+  await fixture.waitForTimeout(550);
+  if (
+    JSON.stringify(await fixture.evaluate(() => window.received)) !==
+    JSON.stringify([["PowerGym-QR.png", imageData]])
+  )
+    throw Error("Adjunto QR incorrecto");
+  await fixture.close();
   await shot("card");
   await click("Volver al perfil");
   await click("Asignar o renovar");
@@ -310,6 +366,50 @@ try {
   await page.getByRole("button", { name: "Cancelar reserva" }).waitFor();
   await shot("reserve");
   await page.keyboard.press("Escape");
+  await page.locator('[title="Cambiar tema"]').click();
+  const modules = await page
+    .locator("nav button")
+    .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("aria-label")));
+  if (modules.length < 18) throw Error("Faltan módulos");
+  for (const name of modules) {
+    await page
+      .locator("nav")
+      .getByRole("button", { name, exact: true })
+      .click();
+    await page.locator(".heading h1").filter({ hasText: name }).waitFor();
+    await page.waitForTimeout(240);
+    if (
+      await page
+        .locator("main")
+        .evaluate((el) => el.scrollWidth > el.clientWidth + 2)
+    )
+      throw Error("Desbordamiento en " + name);
+    if (process.env.POWERGYM_SHOTS) await shot("module-" + name);
+  }
+  await click("Miembros");
+  await page
+    .locator('td[data-field="name"]')
+    .first()
+    .click({ button: "right" });
+  await page.getByText("Filtrar por este valor", { exact: true }).click();
+  await click("Limpiar");
+  await click("Nuevo miembro");
+  await page.locator("[name=name]").fill("Sin guardar");
+  await page.keyboard.press("Escape");
+  await click("Descartar");
+  await page.locator("[role=dialog]").waitFor({ state: "detached" });
+  await page.keyboard.press("Control+k");
+  await page.locator(".palette input").fill("miémbro prueba");
+  await page.keyboard.press("Enter");
+  await page.locator(".profile-tabs").waitFor();
+  await shot("profile");
+  for (const name of ["Pagos", "Asistencia", "Rutinas", "Progreso", "Resumen"])
+    await page
+      .locator(".profile-tabs")
+      .getByText(name, { exact: true })
+      .click();
+  await page.keyboard.press("Escape");
+  await page.locator('[title="Cambiar tema"]').click();
   await click("Usuarios y roles");
   await click("Nuevo usuario");
   await page.locator("[name=role]").selectOption("Entrenador");
