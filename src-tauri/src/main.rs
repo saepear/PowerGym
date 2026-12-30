@@ -1,6 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod backups;
 mod commerce;
+mod gate;
+#[cfg(test)]
+mod gate_tests;
 mod security;
 mod sports;
 #[cfg(test)]
@@ -59,11 +62,6 @@ fn valid(a: &V, t: &str) -> bool {
         && s(a, "cancel").is_empty()
         && s(a, "freeze").is_empty()
         && (n(a, "limit") == 0 || n(a, "used") < n(a, "limit"))
-}
-fn inside(r: &[V], id: i64) -> bool {
-    rows(r, "access")
-        .find(|a| n(a, "member") == id && a["status"] != "Denegado")
-        .is_some_and(|a| a["status"] == "Entrada")
 }
 fn subscription_belongs(a: &V, id: i64) -> bool {
     n(a, "member") == id
@@ -278,6 +276,10 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
         let sport = admin || role == "Entrenador";
         let id = n(&v, "id");
         let mid = n(&v, "member");
+        let gate_cfg = gate::config(&r);
+        if matches!(op, "login" | "read" | "access") {
+            gate::sweep(&mut tx, &mut r, now.naive_local(), &gate_cfg).await?;
+        }
         commerce::prepare(&mut r, &t);
         let shift = rows(&r, "shift").find(|x| x["closed"].is_null());
         let name = s(&v, "name");
@@ -302,6 +304,9 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
         match op {
             "read" | "login" => {}
             "logout" => {
+                if role == "Quiosco" {
+                    security::confirm(&me, &v)?;
+                }
                 security::log(&mut tx, s(&me, "name"), "logout", "Cierre de sesión", uid).await?;
                 tx.commit().await.map_err(err)?;
                 self.user = 0;
@@ -415,7 +420,17 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 title = format!("Cambio de acceso · {}", s(&u, "name"));
                 changes.push(("user", u));
             }
+            "gate_settings" if admin => {
+                let mut current = rows(&r, "settings")
+                    .next()
+                    .ok_or("Falta la configuración")?
+                    .clone();
+                current["gate"] = gate::validate(&v)?;
+                changes.push(("settings", current));
+                title = "Control de acceso actualizado".into();
+            }
             "settings" if admin => {
+                entry["gate"] = gate_cfg.clone();
                 let original = rows(&r, "settings")
                     .next()
                     .ok_or("Falta la configuración")?;
@@ -725,45 +740,34 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 changes.insert(0, ("sub", a));
             }
             "access" if desk || role == "Quiosco" => {
-                let doc = need(&v, "doc")?;
-                let m = rows(&r, "member")
-                    .find(|m| s(m, "doc") == doc || s(m, "code") == doc || s(m, "qr") == doc);
-                let mid = m.map_or(0, |m| n(m, "id"));
-                let label = m.map_or("Sin identificar", |m| s(m, "name"));
-                let mut status = "Denegado";
-                let mut reason = "Documento o código no reconocido".to_string();
-                if mid > 0 {
-                    if v["exit"] == true {
-                        if inside(&r, mid) {
-                            status = "Salida";
-                            reason = "Salida registrada".into()
-                        } else {
-                            reason = "Sin entrada previa".into()
-                        }
-                    } else if inside(&r, mid) {
-                        reason = "El miembro ya está dentro".into()
-                    } else if let Some(a) =
-                        rows(&r, "sub").find(|a| subscription_belongs(a, mid) && valid(a, &t))
-                    {
-                        let count = rows(&r, "member")
-                            .filter(|m| inside(&r, n(m, "id")))
-                            .count();
-                        if count >= n(rows(&r, "settings").next().unwrap(), "capacity") as usize {
-                            reason = "Aforo completo".into()
-                        } else {
-                            status = "Entrada";
-                            reason = format!("{} · Hasta {}", s(a, "name"), s(a, "end"));
-                            let mut a = a.clone();
-                            a["used"] = (n(&a, "used") + 1).into();
-                            changes.push(("sub", a));
-                        }
-                    } else {
-                        reason = "Sin membresía vigente".into()
+                result = gate::record(&r, &v, now.naive_local(), &gate_cfg, desk, &mut changes)?;
+                if result["status"] != "Ignorado" {
+                    title = format!(
+                        "{} · {} · {}",
+                        s(&result, "status"),
+                        s(&result, "name"),
+                        s(&result, "source")
+                    );
+                    changes.push(("access", result.clone()));
+                    if desk && gate_cfg["photo"] == true && n(&result, "member") > 0 {
+                        result["photo"] = sqlx::query_scalar::<_, String>(
+                            "SELECT body FROM media WHERE member=? AND kind='photo'",
+                        )
+                        .bind(n(&result, "member"))
+                        .fetch_optional(&mut *tx)
+                        .await
+                        .map_err(err)?
+                        .into();
                     }
                 }
-                result = json!({"member":mid,"name":label,"status":status,"reason":reason});
-                changes.push(("access", result.clone()));
-                title = format!("{status} · {label}");
+                if !desk {
+                    result["name"] = s(&result, "name")
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("")
+                        .into();
+                    result.as_object_mut().unwrap().remove("member");
+                }
             }
             "open" if desk && shift.is_none() => {
                 changes.push((
@@ -1015,9 +1019,12 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
         }
         let mut user = find(&r, "user", uid)?.clone();
         security::public(&mut user);
+        let gate = gate::config(&r);
         if user["role"] == "Quiosco" {
             let gym = rows(&r, "settings").next();
-            return Ok(json!({"user":user,"data":{"settings":[gym]},"result":result,"today":t}));
+            return Ok(
+                json!({"user":user,"gate":gate,"data":{"settings":[gym]},"result":result,"today":t}),
+            );
         }
         commerce::prepare(&mut r, &t);
         let finance = admin.then(|| commerce::finance(&r, &t[..7]));
@@ -1057,26 +1064,21 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
             }
             data[&k].as_array_mut().unwrap().push(a);
         }
-        if let Some(members) = data["member"].as_array() {
-            let mut ms = members.clone();
-            for m in &mut ms {
-                m["inside"] = inside_slice(&data, n(m, "id")).into();
+        let active: std::collections::HashSet<_> =
+            gate::latest(data["access"].as_array().map_or(&[], |v| v.as_slice()))
+                .into_iter()
+                .filter(|(_, a)| a["status"] == "Entrada")
+                .map(|(id, _)| id)
+                .collect();
+        if let Some(members) = data["member"].as_array_mut() {
+            for m in members {
+                m["inside"] = active.contains(&n(m, "id")).into();
             }
-            data["member"] = ms.into();
         }
         Ok(
-            json!({"user":user,"data":data,"result":result,"today":t,"target":target,"forecast":forecast,"finance":finance,"backups":admin.then(||backups::summary(&self.dir,&self.backup_warning))}),
+            json!({"user":user,"gate":gate,"data":data,"result":result,"today":t,"target":target,"forecast":forecast,"finance":finance,"backups":admin.then(||backups::summary(&self.dir,&self.backup_warning))}),
         )
     }
-}
-fn inside_slice(data: &V, id: i64) -> bool {
-    data["access"]
-        .as_array()
-        .and_then(|a| {
-            a.iter()
-                .find(|a| n(a, "member") == id && a["status"] != "Denegado")
-        })
-        .is_some_and(|a| a["status"] == "Entrada")
 }
 
 #[tauri::command]
@@ -1457,9 +1459,13 @@ mod tests {
         assert_eq!(run!("access",{"doc":"1"})["result"]["status"], "Denegado");
         run!("freeze",{"id":id,"member":m});
         assert_eq!(run!("access",{"doc":"1"})["result"]["status"], "Entrada");
-        assert_eq!(run!("access",{"doc":"1"})["result"]["status"], "Denegado");
-        run!("access",{"doc":"1","exit":true});
-        assert_eq!(run!("access",{"doc":"1"})["result"]["status"], "Denegado");
+        assert_eq!(run!("access",{"doc":"1"})["result"]["status"], "Ignorado");
+        run!("access",{"doc":"1","direction":"Salida","confirmed":true,"reason":"Salida rápida"});
+        assert_eq!(
+            run!("access",{"doc":"1","direction":"Entrada","confirmed":true,"reason":"Control de saldo"})
+                ["result"]["status"],
+            "Denegado"
+        );
         let item = run!("product",{"name":"X","price":10})["target"].clone();
         assert!(g
             .run("sale", json!({"product":item,"qty":1,"method":"Efectivo"}))

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import jsQR from "jsqr";
+
 import * as I from "lucide-react";
 
 function cameraError(e: unknown) {
@@ -16,129 +16,184 @@ function cameraError(e: unknown) {
   );
 }
 
-export function QrScanner({
-  paused,
-  onCode,
-}: {
-  paused: boolean;
-  onCode: (code: string) => void;
-}) {
-  const video = useRef<HTMLVideoElement>(null);
-  const live = useRef({ paused, onCode });
-  live.current = { paused, onCode };
-  const [error, setError] = useState("");
-  const [ready, setReady] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-
+type Row = Record<string, any>;
+export function useReader(
+  uid: number,
+  cfg: Row,
+  visible: boolean,
+  onCode: (code: string) => void,
+) {
+  const [manual, change] = useState<boolean | null>(null);
+  const [error, fail] = useState("");
+  const [stream, send] = useState<MediaStream | null>(null);
+  const [attempt, retry] = useState(0);
+  const live = useRef(onCode);
+  live.current = onCode;
   useEffect(() => {
-    const el = video.current;
+    change(null);
+  }, [uid, cfg.start]);
+  const active = !!uid && (manual ?? cfg.start) && (visible || cfg.background);
+  const restart = () => retry((i) => i + 1);
+  useEffect(() => {
+    fail("");
+    send(null);
+    if (!active) return;
     const media = navigator.mediaDevices;
-    if (!el || !media?.getUserMedia) {
-      setError("Este equipo no permite usar la cámara desde la aplicación.");
+    if (!media?.getUserMedia) {
+      fail("Cámara no disponible en este equipo.");
       return;
     }
-    const ctx = document.createElement("canvas").getContext("2d", {
-      willReadFrequently: true,
-    });
+    const video = document.createElement("video");
+    video.muted = true;
+    video.playsInline = true;
+    const ctx = document
+      .createElement("canvas")
+      .getContext("2d", { willReadFrequently: true });
     if (!ctx) {
-      setError("No se pudo preparar el lector de códigos.");
+      fail("No se pudo iniciar el lector.");
       return;
     }
-    const canvas = ctx.canvas;
-    let stream: MediaStream | undefined;
-    let frame = 0;
-    let last = 0;
-    let lastCode = "";
-    let lastAt = 0;
-    let stopped = false;
-    setError("");
-    setReady(false);
-
-    media
-      .getUserMedia({
+    let stopped = false,
+      lost = false,
+      videoStream: MediaStream | undefined,
+      tickId = 0,
+      retryId = 0;
+    function stop() {
+      clearTimeout(tickId);
+      if (videoStream)
+        for (const track of videoStream.getTracks()) {
+          track.onended = null;
+          track.stop();
+        }
+      video.srcObject = null;
+    }
+    function disconnect(e: any) {
+      if (stopped || lost) return;
+      lost = true;
+      stop();
+      send(null);
+      const again =
+        cfg.retry && !["NotAllowedError", "SecurityError"].includes(e?.name);
+      fail(cameraError(e) + (again ? " Reconectando…" : ""));
+      if (again) retryId = window.setTimeout(restart, 5000);
+    }
+    async function start() {
+      const { default: decode } = await import("jsqr");
+      if (stopped) return;
+      const feed = await media.getUserMedia({
         audio: false,
         video: {
-          facingMode: { ideal: "environment" },
           width: { ideal: 1280 },
           height: { ideal: 720 },
+          ...(cfg.device
+            ? { deviceId: { exact: cfg.device } }
+            : { facingMode: { ideal: "environment" } }),
         },
-      })
-      .then(async (s) => {
-        if (stopped) {
-          s.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        stream = s;
-        el.srcObject = s;
+      });
+      videoStream = feed;
+      if (stopped) {
+        stop();
+        return;
+      }
+      const track = feed.getVideoTracks()[0];
+      track.onended = () => disconnect({ name: "NotFoundError" });
+      video.srcObject = feed;
+      await video.play();
+      if (stopped || lost) return;
+      send(feed);
+      // Re-arm only after the code disappears for several consecutive samples.
+      const held = new Set<string>();
+      let empty = 0;
+      const tick = () => {
+        if (stopped || lost) return;
+        if (track.readyState === "ended")
+          return disconnect({ name: "NotFoundError" });
+        tickId = window.setTimeout(tick, 150);
+        if (video.readyState < 2 || !video.videoWidth) return;
         try {
-          await el.play();
-        } catch {}
-        if (stopped) return;
-        setReady(true);
-        const tick = (now: number) => {
-          if (stopped) return;
-          frame = requestAnimationFrame(tick);
-          if (live.current.paused || now - last < 120) return;
-          if (el.readyState < 2 || !el.videoWidth) return;
-          last = now;
           const scale = Math.min(
             1,
-            800 / Math.max(el.videoWidth, el.videoHeight),
+            720 / Math.max(video.videoWidth, video.videoHeight),
           );
-          const w = Math.round(el.videoWidth * scale);
-          const h = Math.round(el.videoHeight * scale);
-          if (canvas.width !== w) canvas.width = w;
-          if (canvas.height !== h) canvas.height = h;
-          ctx.drawImage(el, 0, 0, w, h);
-          const qr = jsQR(ctx.getImageData(0, 0, w, h).data, w, h, {
+          const w = Math.round(video.videoWidth * scale),
+            h = Math.round(video.videoHeight * scale);
+          const canvas = ctx!.canvas;
+          if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w;
+            canvas.height = h;
+          }
+          ctx!.clearRect(0, 0, w, h);
+          ctx!.drawImage(video, 0, 0, w, h);
+          const code = decode(ctx!.getImageData(0, 0, w, h).data, w, h, {
             inversionAttempts: "attemptBoth",
-          });
-          const code = qr?.data.trim();
-          if (!code || !/^PG[A-F0-9]{32}$/.test(code)) return;
-          if (code === lastCode && now - lastAt < 8000) {
-            lastAt = now;
+          })?.data.trim();
+          if (!code || !/^PG[A-F0-9]{32}$/.test(code)) {
+            if (++empty >= 4) held.clear();
             return;
           }
-          lastCode = code;
-          lastAt = now;
-          live.current.onCode(code);
-        };
-        frame = requestAnimationFrame(tick);
-      })
-      .catch((e) => {
-        if (!stopped) setError(cameraError(e));
-      });
-
+          empty = 0;
+          if (held.has(code)) return;
+          held.clear();
+          held.add(code);
+          live.current(code);
+        } catch (e) {
+          disconnect(e);
+        }
+      };
+      tick();
+    }
+    start().catch(disconnect);
     return () => {
       stopped = true;
-      cancelAnimationFrame(frame);
-      stream?.getTracks().forEach((t) => t.stop());
-      el.srcObject = null;
+      clearTimeout(retryId);
+      stop();
     };
-  }, [attempt]);
-
+  }, [active, uid, cfg.device, cfg.retry, attempt]);
+  const status = !active
+    ? manual === false
+      ? "Pausado"
+      : "Desactivado"
+    : error
+      ? "Sin cámara"
+      : stream
+        ? "Activo"
+        : "Conectando";
+  return {
+    active,
+    status,
+    error,
+    stream,
+    restart,
+    toggle: () => change(!active),
+  };
+}
+export type Reader = ReturnType<typeof useReader>;
+export function Preview({ reader }: { reader: Reader }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.srcObject = reader.stream;
+  }, [reader.stream]);
   return (
     <div className="viewfinder">
-      <video ref={video} muted playsInline />
-      {error ? (
-        <div className="camera-error">
-          <I.CameraOff />
-          <p>{error}</p>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => setAttempt((n) => n + 1)}
-          >
-            <I.RotateCcw /> Reintentar
-          </button>
-        </div>
-      ) : (
+      <video ref={ref} muted playsInline autoPlay />
+      {reader.stream ? (
         <>
           <span className="frame" />
           <span className="status">
-            <I.QrCode /> {ready ? "Buscando código QR…" : "Encendiendo cámara…"}
+            <I.QrCode />
+            Acerca tu código QR
           </span>
         </>
+      ) : (
+        <div className="camera-error">
+          {reader.active && !reader.error ? <I.ScanLine /> : <I.CameraOff />}
+          <p>{reader.error || "Lector " + reader.status.toLowerCase()}</p>
+          {reader.error && (
+            <button className="btn" onClick={reader.restart}>
+              <I.RotateCcw /> Reintentar
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

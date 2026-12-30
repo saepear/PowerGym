@@ -1,3 +1,12 @@
+import { useReader } from "./scanner";
+import {
+  feedback,
+  Station,
+  ReaderControls,
+  ReaderBadge,
+  GateResult,
+  GateForm,
+} from "./Gate";
 import {
   normalize,
   RowMenu,
@@ -51,6 +60,7 @@ import * as I from "lucide-react";
 import "@fontsource-variable/inter/index.css";
 import "./style.css";
 import "./polish.css";
+import "./gate.css";
 
 type Row = Record<string, any>;
 const native = isTauri();
@@ -101,6 +111,8 @@ const labels: Row = {
   method: "Método de pago",
   amount: "Monto ($)",
   reason: "Motivo",
+  source: "Origen",
+  note: "Justificación",
   opening: "Fondo inicial ($)",
   actual: "Efectivo contado ($)",
   type: "Movimiento",
@@ -287,6 +299,7 @@ function Table({
   ].find((k) => keys.includes(k));
   const facets = keys.filter((k) =>
     [
+      "source",
       "method",
       "role",
       "category",
@@ -674,23 +687,6 @@ async function request(op: string, v: Row) {
   if (res.error) throw res.error;
   return res;
 }
-function signal(ok: boolean) {
-  try {
-    const context = new AudioContext(),
-      oscillator = context.createOscillator(),
-      gain = context.createGain();
-    oscillator.frequency.value = ok ? 880 : 185;
-    gain.gain.setValueAtTime(0.09, context.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.29);
-    oscillator.connect(gain).connect(context.destination);
-    oscillator.onended = () => context.close();
-    oscillator.start();
-    oscillator.stop(context.currentTime + 0.3);
-  } catch {}
-}
-const QrScanner = React.lazy(() =>
-  import("./scanner").then((m) => ({ default: m.QrScanner })),
-);
 function App() {
   const [media, mediaSet] = useState<Row>({});
   const { page, go, modal, show, item } = useUI();
@@ -702,9 +698,7 @@ function App() {
     [light, L] = useState(localStorage.theme === "light"),
     [reduce, R] = useState(localStorage.reduce === "1"),
     [period, P] = useState("Hoy"),
-    [cam, camera] = useState(false),
-    [exit, X] = useState(false),
-    [key, K] = useState(""),
+    [event, publish] = useState<Row>(),
     [tab, setTab] = useState("Resumen"),
     [discard, askDiscard] = useState(false),
     [reveal, see] = useState(false),
@@ -728,11 +722,33 @@ function App() {
   }
   const lock = useRef(false),
     timer = useRef(0),
-    scan = useRef<HTMLInputElement>(null);
+    queue = useRef(Promise.resolve()),
+    session = useRef(0);
   const user = snap.user || {},
     admin = user.role === "Administrador",
     desk = admin || user.role === "Recepción",
     sport = admin || user.role === "Entrenador";
+  const kiosk = user.role === "Quiosco",
+    cfg = snap.gate || {};
+  const readable = (desk || kiosk) && can(user, "access");
+  const reader = useReader(
+    readable ? user.id : 0,
+    cfg,
+    page === "access",
+    (doc) => run("access", { doc, camera: true }),
+  );
+  useEffect(() => {
+    publish(undefined);
+    window.clearTimeout(timer.current);
+  }, [user.id]);
+  useEffect(() => {
+    if (!kiosk || !native) return;
+    const win = getCurrentWindow();
+    void win.setFullscreen(true);
+    return () => {
+      void win.setFullscreen(false);
+    };
+  }, [kiosk]);
   const list = (k: string): Row[] => snap.data?.[k] || [],
     get = (k: string, id: number) => list(k).find((x) => x.id === id) || {};
   const gym: Row = {
@@ -857,11 +873,36 @@ function App() {
   ];
   const current = payments.filter((x) => x.at.startsWith(month)),
     income = (a: Row[]) => sum(a.filter((x) => x.amount > 0));
-  async function run(op: string, v: Row = {}) {
-    if (lock.current) return;
-    lock.current = true;
-    B(true);
-    E("");
+  function run(op: string, v: Row = {}) {
+    const background = (op === "access" && !v.direction) || op === "read";
+    if (!background) {
+      if (lock.current) return Promise.resolve();
+      lock.current = true;
+      B(true);
+      E("");
+    }
+    const generation = session.current;
+    queue.current = queue.current.then(async () => {
+      if (generation !== session.current) {
+        if (!background) {
+          lock.current = false;
+          B(false);
+        }
+        return;
+      }
+      await processRequest(op, v, background);
+    });
+    return queue.current;
+  }
+  function announce(result: Row) {
+    publish(result);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(
+      () => publish(undefined),
+      feedback(result, cfg),
+    );
+  }
+  async function processRequest(op: string, v: Row, background: boolean) {
     try {
       const res = await request(op, v);
       if (op === "verify") {
@@ -872,9 +913,22 @@ function App() {
         show("secret", { token: res.result });
         res.result = null;
       }
+      if (op === "access" && res.user) {
+        if (v.direction && res.result.status === "Denegado") {
+          set(res);
+          E(res.result.reason);
+          return;
+        }
+        announce(res.result);
+        if (v.direction) show();
+        set({ ...res, result: null });
+        return;
+      }
       set(res);
       if (op === "new_code") return;
       if (!res.user) {
+        N("");
+        if (op === "logout" || op === "restore" || user.id) session.current++;
         setRecovery(false);
         setLoginNote(
           res.recovered
@@ -898,18 +952,7 @@ function App() {
         );
       else if (op === "issue_qr" || op === "revoke_qr")
         show("card", { id: v.member });
-      else if (op === "access") {
-        K("");
-        signal(res.result.status !== "Denegado");
-        show("result", res.result);
-        window.clearTimeout(timer.current);
-        timer.current = window.setTimeout(() => {
-          if (useUI.getState().modal === "result") {
-            show();
-            scan.current?.focus();
-          }
-        }, 2800);
-      } else if (op === "routine") {
+      else if (op === "routine") {
         show(
           "workout",
           res.data.routine.find((x: Row) => x.id === res.target),
@@ -957,20 +1000,26 @@ function App() {
         }
       }
     } catch (e) {
-      E(String(e));
+      if (op === "access" && !v.direction)
+        announce({
+          status: "Denegado",
+          name: "No se pudo registrar",
+          reason: kiosk ? "Solicita ayuda en recepción" : String(e),
+        });
+      else E(String(e));
     } finally {
-      B(false);
-      lock.current = false;
+      if (!background) {
+        B(false);
+        lock.current = false;
+      }
     }
   }
+  const sessionUser = useRef(0);
+  sessionUser.current = user.id || 0;
   useEffect(() => {
     run("read");
     const clock = setInterval(() => {
-      if (
-        useUI.getState().modal === "" &&
-        document.visibilityState === "visible"
-      )
-        run("read");
+      if (!lock.current && sessionUser.current) run("read");
     }, 60000);
     return () => clearInterval(clock);
   }, []);
@@ -981,15 +1030,13 @@ function App() {
     setTab("Resumen");
     modalBox.current?.scrollTo(0, 0);
     E("");
-    if (page !== "access" || !user.id) camera(false);
-    if (page === "access" && !modal) scan.current?.focus();
   }, [modal, page, item.id]);
   useEffect(() => {
     document.querySelector(".workspace main")?.scrollTo(0, 0);
   }, [page]);
   useEffect(() => {
     function keyboard(e: KeyboardEvent) {
-      if (!user.id) return;
+      if (!user.id || kiosk) return;
       if (e.ctrlKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         if (!modal) show("search");
@@ -1536,84 +1583,39 @@ function App() {
       case "access":
         return (
           <>
-            {can(user, "access") ? (
-              <section className="panel scan">
-                <div className="row">
-                  <h2>
-                    <I.ScanLine /> Registro de acceso
-                  </h2>
-                  <span className="pill">
-                    {desk ? inside.length + " dentro" : "Autoservicio"}
-                  </span>
-                </div>
-                <form
-                  className="tools"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    run("access", { doc: key, exit });
-                  }}
-                >
-                  <select
-                    value={exit ? "Salida" : "Entrada"}
-                    onChange={(e) => {
-                      X(e.target.value === "Salida");
-                      scan.current?.focus();
-                    }}
-                  >
-                    <option>Entrada</option>
-                    <option>Salida</option>
-                  </select>
-                  <input
-                    required
-                    autoFocus
-                    ref={scan}
-                    value={key}
-                    onChange={(e) => K(e.target.value)}
-                    placeholder="Documento o código del lector"
-                  />
-                  <button disabled={busy} className="btn primary">
-                    Registrar {exit ? "salida" : "entrada"} <I.CornerDownLeft />
-                  </button>
-                </form>
-                <button
-                  className="btn"
-                  type="button"
-                  aria-pressed={cam}
-                  onClick={() => camera(!cam)}
-                >
-                  {cam ? <I.CameraOff /> : <I.Camera />}
-                  {cam ? "Detener cámara" : "Activar cámara"}
-                </button>
-                {cam && (
-                  <div className="camera">
-                    <React.Suspense
-                      fallback={<small>Preparando cámara…</small>}
-                    >
-                      <QrScanner
-                        paused={busy || !!modal}
-                        onCode={(doc) => run("access", { doc, exit })}
-                      />
-                    </React.Suspense>
-                    <small>
-                      Acerca el carné de PowerGym para registrar la{" "}
-                      {exit ? "salida" : "entrada"}.
-                    </small>
-                  </div>
-                )}
-              </section>
+            {readable ? (
+              <Station
+                cfg={cfg}
+                reader={reader}
+                event={event}
+                kiosk={kiosk}
+                admin={admin}
+                run={run}
+                show={show}
+                modal={modal}
+                profile={(id) => show("profile", get("member", id))}
+                records={access}
+                count={inside.length}
+                capacity={gym.capacity}
+                today={today}
+              />
             ) : (
               <section className="panel">
-                Tu cuenta permite consultar accesos. El registro está
-                desactivado.
+                Tu cuenta solo permite consultar los accesos.
               </section>
             )}
-            {inside.length > 0 && (
+            {desk && (
               <>
-                <h2>Dentro del gimnasio</h2>
-                {table(inside, "name doc plan")}
+                <h2>Movimientos de acceso</h2>
+                {table(access, "at name status reason source note")}
+                {!!inside.length && (
+                  <>
+                    <h2>Dentro del gimnasio</h2>
+                    {table(inside, "name doc plan")}
+                  </>
+                )}
               </>
             )}
-            {desk && table(access, "at name status reason")}
           </>
         );
       case "shift": {
@@ -2153,6 +2155,21 @@ function App() {
                 Reducir animaciones
               </label>
             </section>
+            <section className="panel row">
+              <div>
+                <h2>
+                  <I.ScanLine />
+                  Control de acceso
+                </h2>
+                <small>
+                  {cfg.mode} · Protección de {cfg.delay} s por persona · Cierre
+                  automático {cfg.cleanup ? "activado" : "desactivado"}
+                </small>
+              </div>
+              <button className="btn" onClick={() => show("gate")}>
+                Configurar lector
+              </button>
+            </section>
             <Backups info={snap.backups} run={run} busy={busy} />
           </>
         );
@@ -2371,6 +2388,107 @@ function App() {
     );
   }
   function dialog() {
+    if (modal === "gate" && admin)
+      return <GateForm cfg={cfg} run={run} busy={busy} close={dismiss} />;
+    if (modal === "reader")
+      return (
+        <div className="stack">
+          <b>Lector · {reader.status}</b>
+          <p>
+            {reader.error ||
+              (cfg.background
+                ? "La cámara puede registrar accesos mientras trabajas en otros módulos."
+                : "La cámara se activa en Control de acceso.")}
+          </p>
+          {cfg.background || page === "access" ? (
+            <ReaderControls
+              reader={reader}
+              settings={admin ? () => show("gate") : undefined}
+            />
+          ) : (
+            admin && (
+              <button className="btn" onClick={() => show("gate")}>
+                Configurar
+              </button>
+            )
+          )}
+          {page !== "access" && (
+            <button className="btn primary" onClick={() => go("access")}>
+              Ir a Control de acceso
+            </button>
+          )}
+        </div>
+      );
+    if (modal === "unlock")
+      return (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            run("logout", {
+              current: new FormData(e.currentTarget).get("current"),
+            });
+          }}
+        >
+          <label>
+            Contraseña de la cuenta del quiosco
+            <input autoFocus required type="password" name="current" />
+          </label>
+          <button className="btn primary" disabled={busy}>
+            Cerrar sesión
+          </button>
+        </form>
+      );
+    if (modal === "correct")
+      return (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const form = new FormData(e.currentTarget);
+            run("access", {
+              doc: form.get("doc"),
+              direction: form.get("direction"),
+              reason: form.get("reason"),
+              confirmed: form.has("confirmed"),
+            });
+          }}
+        >
+          <p>
+            Registra un movimiento excepcional sin esperar el bloqueo por
+            repetición. Se conserva el historial y se valida la membresía para
+            entrar.
+          </p>
+          <label>
+            Documento o código
+            <input required name="doc" autoFocus />
+          </label>
+          <label>
+            Movimiento
+            <select required name="direction" defaultValue="">
+              <option value="" disabled>
+                Selecciona el movimiento
+              </option>
+              <option>Entrada</option>
+              <option>Salida</option>
+            </select>
+          </label>
+          <label>
+            Justificación
+            <input required minLength={4} name="reason" />
+          </label>
+          {cfg.confirm && (
+            <label className="gate-check">
+              <input type="checkbox" required name="confirmed" />
+              Confirmo que verifiqué el movimiento
+            </label>
+          )}
+          <button className="btn primary" disabled={busy}>
+            Registrar corrección
+          </button>
+        </form>
+      );
+
     if (modal === "confirm")
       return (
         <div className="stack">
@@ -2527,25 +2645,6 @@ function App() {
         ) : (
           <p>No hay alertas pendientes.</p>
         );
-      case "result":
-        return (
-          <div className="center">
-            {item.status === "Denegado" ? (
-              <I.XCircle className="error" size={60} />
-            ) : (
-              <I.CheckCircle2 size={60} />
-            )}
-            <h1>
-              {item.status === "Denegado"
-                ? "Acceso denegado"
-                : item.status === "Entrada"
-                  ? "Acceso permitido"
-                  : "Salida registrada"}
-            </h1>
-            <h2>{item.name}</h2>
-            <p>{item.reason}</p>
-          </div>
-        );
       case "receipt":
         return (
           <div className="receipt">
@@ -2598,6 +2697,10 @@ function App() {
   }
   const ModalIcon = modalIcons[modal] || pages[page][1];
   const title: Row = {
+    gate: "Control de acceso",
+    reader: "Lector de acceso",
+    unlock: "Salir del quiosco",
+    correct: "Corregir registro de acceso",
     confirm: item.action,
     ...securityTitles,
     profile: "Perfil del miembro",
@@ -2614,7 +2717,7 @@ function App() {
       <div
         className={"app " + (light ? "light " : "") + (reduce ? "reduce" : "")}
       >
-        <WindowBar />
+        {!kiosk && <WindowBar />}
         {!user.id ? (
           <main className="auth">
             <section>
@@ -2767,84 +2870,97 @@ function App() {
             </article>
           </main>
         ) : (
-          <div className={"workspace " + (small ? "small" : "")}>
-            <aside>
-              {brand}
-              <nav>
-                {allowed.map((k, i) => {
-                  const [name, Icon, group] = pages[k];
-                  return (
-                    <React.Fragment key={k}>
-                      {group !== pages[allowed[i - 1]]?.[2] && <h4>{group}</h4>}
-                      <button
-                        className={page === k ? "selected" : ""}
-                        aria-current={page === k ? "page" : undefined}
-                        aria-label={name}
-                        title={name}
-                        onClick={() => go(k)}
-                      >
-                        <Icon />
-                        <span>{name}</span>
-                      </button>
-                    </React.Fragment>
-                  );
-                })}
-              </nav>
-              <footer>
-                <i>{user.name[0].toUpperCase()}</i>
-                <div>
-                  <b>{user.name}</b>
-                  <small title={user.role}>{user.role}</small>
-                </div>
-                <button title="Cerrar sesión" onClick={() => run("logout")}>
-                  <I.LogOut />
-                </button>
-              </footer>
-            </aside>
-            <main>
-              <header>
-                <button
-                  title="Alternar barra lateral"
-                  onClick={() => {
-                    localStorage.sidebar = small ? "full" : "small";
-                    C(!small);
-                  }}
-                >
-                  <I.PanelLeft />
-                </button>
-                <span>{pages[page][2]}</span>
-                <I.ChevronRight size={14} />
-                <b>{pages[page][0]}</b>
-                {user.role !== "Quiosco" && (
-                  <button
-                    title="Seguridad de mi cuenta"
-                    onClick={() => show("account", user)}
-                  >
-                    <I.KeyRound />
+          <div
+            className={"workspace " + (kiosk ? "kiosk" : small ? "small" : "")}
+          >
+            {!kiosk && (
+              <aside>
+                {brand}
+                <nav>
+                  {allowed.map((k, i) => {
+                    const [name, Icon, group] = pages[k];
+                    return (
+                      <React.Fragment key={k}>
+                        {group !== pages[allowed[i - 1]]?.[2] && (
+                          <h4>{group}</h4>
+                        )}
+                        <button
+                          className={page === k ? "selected" : ""}
+                          aria-current={page === k ? "page" : undefined}
+                          aria-label={name}
+                          title={name}
+                          onClick={() => go(k)}
+                        >
+                          <Icon />
+                          <span>{name}</span>
+                        </button>
+                      </React.Fragment>
+                    );
+                  })}
+                </nav>
+                <footer>
+                  <i>{user.name[0].toUpperCase()}</i>
+                  <div>
+                    <b>{user.name}</b>
+                    <small title={user.role}>{user.role}</small>
+                  </div>
+                  <button title="Cerrar sesión" onClick={() => run("logout")}>
+                    <I.LogOut />
                   </button>
-                )}
-                <button className="search" onClick={() => show("search")}>
-                  <I.Search />
-                  Buscar… <kbd>Ctrl K</kbd>
-                </button>
-                <button
-                  title="Cambiar tema"
-                  onClick={() => {
-                    localStorage.theme = light ? "dark" : "light";
-                    L(!light);
-                  }}
-                >
-                  {light ? <I.Moon /> : <I.Sun />}
-                </button>
-                <button
-                  className="relative"
-                  title="Notificaciones"
-                  onClick={() => show("alerts")}
-                >
-                  <I.Bell />
-                  {!!(alerts.length + notices.length) && <b className="dot" />}
-                </button>
-              </header>
+                </footer>
+              </aside>
+            )}
+            <main>
+              {!kiosk && (
+                <header>
+                  <button
+                    title="Alternar barra lateral"
+                    onClick={() => {
+                      localStorage.sidebar = small ? "full" : "small";
+                      C(!small);
+                    }}
+                  >
+                    <I.PanelLeft />
+                  </button>
+                  <span>{pages[page][2]}</span>
+                  <I.ChevronRight size={14} />
+                  <b>{pages[page][0]}</b>
+                  {user.role !== "Quiosco" && (
+                    <button
+                      title="Seguridad de mi cuenta"
+                      onClick={() => show("account", user)}
+                    >
+                      <I.KeyRound />
+                    </button>
+                  )}
+                  {readable && (
+                    <ReaderBadge reader={reader} open={() => show("reader")} />
+                  )}
+                  <button className="search" onClick={() => show("search")}>
+                    <I.Search />
+                    Buscar… <kbd>Ctrl K</kbd>
+                  </button>
+                  <button
+                    title="Cambiar tema"
+                    onClick={() => {
+                      localStorage.theme = light ? "dark" : "light";
+                      L(!light);
+                    }}
+                  >
+                    {light ? <I.Moon /> : <I.Sun />}
+                  </button>
+                  <button
+                    className="relative"
+                    title="Notificaciones"
+                    onClick={() => show("alerts")}
+                  >
+                    <I.Bell />
+                    {!!(alerts.length + notices.length) && (
+                      <b className="dot" />
+                    )}
+                  </button>
+                </header>
+              )}
               <motion.article
                 data-page={page}
                 key={page}
@@ -2852,34 +2968,36 @@ function App() {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.18 }}
               >
-                <div className="row heading">
-                  <div>
-                    <h1>{pages[page][0]}</h1>
-                    <small className="capitalize">
-                      {subtitles[page] ||
-                        new Date().toLocaleDateString("es-CO", {
-                          weekday: "long",
-                          day: "numeric",
-                          month: "long",
-                          year: "numeric",
-                        })}
-                    </small>
+                {!kiosk && (
+                  <div className="row heading">
+                    <div>
+                      <h1>{pages[page][0]}</h1>
+                      <small className="capitalize">
+                        {subtitles[page] ||
+                          new Date().toLocaleDateString("es-CO", {
+                            weekday: "long",
+                            day: "numeric",
+                            month: "long",
+                            year: "numeric",
+                          })}
+                      </small>
+                    </div>
+                    <div className="flex gap-3">
+                      {secondary[page] &&
+                        (admin || user.trainer || user.role !== "Entrenador") &&
+                        btn(secondary[page])}
+                      {action &&
+                        (user.role !== "Entrenador" || !!user.trainer) &&
+                        btn(
+                          action,
+                          undefined,
+                          {},
+                          true,
+                          page === "home" ? I.UserPlus : undefined,
+                        )}
+                    </div>
                   </div>
-                  <div className="flex gap-3">
-                    {secondary[page] &&
-                      (admin || user.trainer || user.role !== "Entrenador") &&
-                      btn(secondary[page])}
-                    {action &&
-                      (user.role !== "Entrenador" || !!user.trainer) &&
-                      btn(
-                        action,
-                        undefined,
-                        {},
-                        true,
-                        page === "home" ? I.UserPlus : undefined,
-                      )}
-                  </div>
-                </div>
+                )}
                 {snap.backups?.warning && page !== "settings" && (
                   <button className="error" onClick={() => go("settings")}>
                     Falló la copia de seguridad. Revisar configuración
@@ -2971,6 +3089,11 @@ function App() {
                 {!forms[modal] && error && <p className="error">{error}</p>}
               </Dialog.Content>
             </Dialog.Root>
+            {event && cfg.alerts && !kiosk && (page !== "access" || modal) && (
+              <div className={"gate-notice" + (modal ? " compact-gate" : "")}>
+                <GateResult event={event} cfg={cfg} />
+              </div>
+            )}
             {!modal && (toast || error) && (
               <div
                 role="status"

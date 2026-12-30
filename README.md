@@ -4,14 +4,24 @@ Versión piloto para un equipo con WebView2. Los montos se registran en pesos co
 
 ## Primer uso
 
-1. Abre PowerGym.exe. Define el aforo de PowerGym y crea el administrador. Usa al menos diez caracteres y guarda la contraseña en un lugar seguro. Aún no hay recuperación de contraseña.
+1. Abre PowerGym.exe. Define el aforo de PowerGym y crea el administrador. Usa al menos diez caracteres y guarda la contraseña en un lugar seguro. Genera el código de recuperación en Seguridad de mi cuenta.
 2. En Membresías crea un plan. Los días incluyen el de inicio. Cero visitas máximas significa acceso sin límite de visitas durante la vigencia.
 3. Abre Caja antes de cobrar. El fondo inicial no se suma a los ingresos.
 4. En Miembros registra un documento único y, opcionalmente, un código para lectores que escriban texto seguido de Intro. La foto y el PDF admiten hasta 1,5 MB cada uno.
 5. Desde el perfil selecciona **Asignar o renovar**. El descuento es un importe fijo. Los pagos parciales, incluso con saldo pendiente por el total, permiten el acceso durante la vigencia. Los abonos posteriores se registran en el perfil. Cancelar requiere un motivo y conserva los cobros. No hay devolución automática.
-6. F2 abre la recepción. Selecciona Entrada o Salida antes de leer el identificador. Ctrl + K busca miembros y módulos. Una cuenta Quiosco permite el autorregistro sin consultar el directorio. No bloquea el resto de Windows.
+6. F2 abre la recepción. Presenta el carné o introduce el identificador y pulsa Intro. Ctrl + K busca miembros y módulos. Una cuenta Quiosco permite el autorregistro sin consultar el directorio. No bloquea el resto de Windows.
 7. Para abrir el punto de venta, crea los productos y registra sus unidades en Inventario. Consulta el flujo comercial más abajo.
 8. El administrador crea y deshabilita cuentas. Los entrenadores necesitan una ficha vinculada. El permiso de progreso físico se gestiona por cuenta.
+
+## Fase 10.1 · Control de acceso inteligente
+
+1. Inicia sesión con permisos de acceso. Concede permiso de cámara a PowerGym si Windows lo solicita. El indicador superior permite pausar y reanudar el lector. La pausa se mantiene durante la sesión. Al cerrar sesión se libera la cámara.
+2. Presenta el carné una vez y retíralo. El lector funciona en segundo plano dentro de PowerGym, incluso durante una venta. Solo se procesan imágenes en memoria. Los lectores que emulan un teclado necesitan el campo de documento enfocado y enviar Intro.
+3. El modo automático usa el último movimiento válido. Si el miembro está fuera, comprueba vigencia, visitas y aforo. Si está dentro, registra su salida aun cuando haya agotado las visitas. Una cámara compartida no determina el sentido físico de paso. También hay modos fijos **Solo entradas** y **Solo salidas**.
+4. Las lecturas repetidas durante 30 segundos se ignoran por miembro. En **Control de acceso → Corregir**, recepción puede registrar una entrada o salida excepcional con motivo. La corrección se añade al historial, mantiene las validaciones de entrada y no devuelve visitas ya consumidas.
+5. En **Configuración → Control de acceso → Configurar lector**, ajusta cámara, inicio, lectura en segundo plano, reconexión, bloqueo, sonidos, avisos, fotografía, vencimientos y cierre. Si el equipo pierde la cámara se reintenta cada cinco segundos, salvo denegación de permisos. Puedes seguir usando el documento.
+6. Revisa los horarios antes de operar. De forma predeterminada las visitas se cierran al primer límite entre seis horas y las 22:00 con 30 minutos de tolerancia. Para gimnasios de 24 horas activa la opción correspondiente. El sistema revisa pendientes al iniciar sesión, en cada lectura y en la actualización periódica. Los cierres automáticos muestran su hora calculada y se distinguen de las salidas presenciales. No tienen tiempo de entrenamiento medido.
+7. La cuenta **Quiosco** abre el autoservicio en pantalla completa en Windows. Para salir desde la aplicación se requiere la contraseña del quiosco. No se bloquean los controles del sistema operativo.
 
 ## Fase 10 · Navegación y formularios
 
@@ -26,7 +36,7 @@ En **Miembros → Ver perfil → Carné QR** puedes descargar el código revocab
 
 El adjunto depende de la interfaz de WhatsApp Web. Si la imagen no aparece después de iniciar sesión, vuelve a abrir el chat o pega el QR con **Ctrl + V**. Si falla el portapapeles, adjunta el PNG descargado. En la vista previa del navegador se usa el [enlace de chat de WhatsApp](https://faq.whatsapp.com/5913398998672934) y se pega la imagen manualmente.
 
-La cámara se activa de forma manual en Control de acceso y solo reconoce carnés de PowerGym. Los documentos se introducen por separado.
+La cámara solo reconoce carnés de PowerGym. Los documentos se introducen por separado.
 
 Desde **Miembros → Ver perfil → Carné QR**, el administrador o recepción pueden generar, imprimir, reemplazar y revocar el código. Cada persona del grupo familiar tiene su propio carné. El QR contiene un identificador aleatorio que funciona con un lector configurado como teclado con Intro. El documento y la tarjeta siguen siendo válidos por separado. Trata el carné como personal, ya que una copia del código también puede identificar al miembro. Reemplázalo en caso de pérdida.
 
@@ -78,8 +88,8 @@ Los archivos `.pgbak` nuevos usan [DPAPI de Windows](https://learn.microsoft.com
 - `npm ci` instala dependencias. Requiere Node 22, Rust MSVC, herramientas C++ de Visual Studio y WebView2.
 - `npm run tauri dev` abre la aplicación nativa y utiliza el directorio local de la aplicación.
 - `npm run dev` ofrece una vista temporal en localhost, puerto 5173, con el motor Rust en memoria. El proceso se comparte entre pestañas. No uses información real. Detén el servidor para reiniciar el entorno.
-- `npm test` prueba operaciones y restauración en Rust. Con una vista temporal recién iniciada y Chromium de Playwright instalado, `npm run check:ui` recorre el flujo de recepción, caja, inventario, ventas, agenda, rutinas, mediciones, permisos deportivos y quiosco. Los datos de prueba están aislados de la base nativa.
-- `npm run desktop` compila la interfaz y el ejecutable en `src-tauri/target/release/powergym.exe`. La copia de la raíz corresponde a la fase 10. El binario no está firmado.
+- `npm test` prueba operaciones y restauración en Rust. Con una vista temporal recién iniciada y Chromium de Playwright instalado, `npm run check:ui` recorre el flujo de recepción, caja, inventario, ventas, agenda, rutinas, mediciones, permisos deportivos y quiosco. Los datos de prueba están aislados de la base nativa. Para mantener el QR simulado visible durante un minuto, ejecuta `$env:POWERGYM_LONG="1"` en PowerShell antes de `npm run check:ui`.
+- `npm run desktop` compila la interfaz y el ejecutable en `src-tauri/target/release/powergym.exe`. La copia de la raíz corresponde a la fase 10.1. El binario no está firmado.
 
 ## Alcance pendiente
 

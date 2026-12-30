@@ -23,7 +23,7 @@ async function submit(data) {
     if (typeof v === "number") await a.selectOption({ index: v });
     else await a.fill(v);
   }
-  await page.locator("form .primary").click();
+  await page.locator("form .primary").last().click();
   await page.waitForTimeout(320);
 }
 try {
@@ -82,6 +82,7 @@ try {
     throw Error("Descarga incorrecta");
   await page.locator(".pass-actions canvas").evaluate((canvas) => {
     window.testCard = canvas.toDataURL();
+    window.present = false;
     Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
       configurable: true,
       value: async () => {
@@ -94,7 +95,10 @@ try {
         window.testStream = stream;
         const draw = () => {
           if (stream.active) {
-            c.getContext("2d").drawImage(img, 0, 0);
+            const ctx = c.getContext("2d");
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, 480, 480);
+            if (window.present) ctx.drawImage(img, 0, 0, 480, 480);
             requestAnimationFrame(draw);
           }
         };
@@ -198,20 +202,43 @@ try {
   await page.waitForSelector(".receipt");
   await page.keyboard.press("Escape");
   await click("Control de acceso");
+  await click("Configurar");
+  await shot("gate-settings");
+  await submit({ delay: "4" });
   await page.locator(".scan input").fill(old);
-  await click("Registrar entrada");
+  await click("Registrar");
   await page.waitForSelector("text=Acceso denegado");
-  await page.keyboard.press("Escape");
+  await click("Pausar cámara");
   await click("Activar cámara");
-  await page.waitForSelector("text=Acceso permitido");
-  await page.keyboard.press("Escape");
-  await click("Detener cámara");
-  await page.waitForFunction(() => !window.testStream.active);
-  await page.locator(".scan select").selectOption("Salida");
+  await page.waitForFunction(() => window.testStream?.active);
+  await page.evaluate(() => (window.present = true));
+  await page.waitForSelector(".gate-result.green");
+  await page.locator(".workspace main").evaluate((el) => (el.scrollTop = 0));
+  await shot("gate-in");
   await page.locator(".scan input").fill("111");
-  await click("Registrar salida");
-  await page.waitForSelector("text=Salida registrada");
-  await page.keyboard.press("Escape");
+  await click("Registrar");
+  await page.waitForSelector("text=Lectura repetida");
+  await page.waitForTimeout(process.env.POWERGYM_LONG ? 60000 : 4500);
+  if (
+    await page
+      .locator("td[data-field=status]")
+      .getByText("Salida", { exact: true })
+      .count()
+  )
+    throw Error("QR continuo duplicado");
+  await page.evaluate(() => (window.present = false));
+  await page.waitForTimeout(1700);
+  await page.evaluate(() => (window.present = true));
+  await page.waitForSelector(".gate-result.blue");
+  await shot("gate-out");
+  if (
+    (await page
+      .locator("td[data-field=status]")
+      .getByText("Salida", { exact: true })
+      .count()) !== 1
+  )
+    throw Error("Salida incorrecta");
+  await page.evaluate(() => (window.present = false));
   await click("Panel general");
   await page.setViewportSize({ width: 1024, height: 720 });
   await shot("end");
@@ -243,7 +270,24 @@ try {
   await page.getByRole("button", { name: /Barra/ }).click();
   await page.locator(".grand").getByText("$5.000").waitFor();
   await page.getByPlaceholder("Importe exacto").fill("10000");
+  await page.evaluate(() => (window.present = true));
+  await page.waitForSelector(".gate-notice .green");
+  if (
+    !(await page
+      .getByPlaceholder("Importe exacto")
+      .evaluate((el) => el.value === "10000" && document.activeElement === el))
+  )
+    throw Error("Escaneo interrumpió el cobro");
+  await page.locator(".grand").getByText("$5.000").waitFor();
   await shot("sale");
+  await page.evaluate(() => {
+    window.present = false;
+    window.testStream.getVideoTracks()[0].dispatchEvent(new Event("ended"));
+  });
+  await page.waitForFunction(() => !window.testStream.active);
+  await page.waitForFunction(() => window.testStream.active, undefined, {
+    timeout: 10000,
+  });
   await click("Cobrar venta");
   await page.waitForSelector(".receipt");
   if ((await page.locator(".ticket-line").count()) !== 2)
@@ -462,8 +506,16 @@ try {
   await click("Cerrar sesión");
   await submit({ name: "Terminal", password: "sample-only" });
   await page.waitForSelector("text=Autoservicio");
-  if ((await page.locator("nav button").count()) !== 1)
-    throw new Error("Permisos");
+  if (await page.locator("nav button").count())
+    throw Error("Permisos de quiosco");
+  await page.waitForFunction(() => window.testStream.active);
+  await shot("kiosk");
+  await click("Salir del quiosco");
+  await submit({ current: "incorrecta" });
+  await page.getByText("La contraseña actual es incorrecta").waitFor();
+  await submit({ current: "sample-only" });
+  await page.waitForSelector("[name=password]");
+  await page.waitForFunction(() => !window.testStream.active);
   console.log("OK");
 } catch (e) {
   console.log(e.message, await page.locator("body").innerText());
