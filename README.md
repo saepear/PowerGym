@@ -15,6 +15,8 @@ Versión piloto para un equipo con WebView2. Los montos se registran en pesos co
 
 ## Carnés y seguimiento
 
+En Carné QR puedes descargar el código revocable o abrir WhatsApp. El envío requiere pegar o adjuntar la imagen y confirmar en el chat. La cámara se activa de forma manual en Control de acceso y solo reconoce carnés de PowerGym. Los documentos se introducen por separado.
+
 Desde **Miembros → Ver perfil → Carné QR**, el administrador o recepción pueden generar, imprimir, reemplazar y revocar el código. Cada persona del grupo familiar tiene su propio carné. El QR contiene un identificador aleatorio que funciona con un lector configurado como teclado con Intro. El documento y la tarjeta siguen siendo válidos por separado. Trata el carné como personal, ya que una copia del código también puede identificar al miembro. Reemplázalo en caso de pérdida.
 
 En **Configuración → Editar configuración** se pueden cambiar los plazos de aviso, de 1 a 365 días. La campana abre el perfil de cada miembro que requiere seguimiento. Por defecto se incluyen hoy y los seis días siguientes para vencimientos, y 14 días desde la última entrada o el alta para inactividad. Los avisos se calculan mientras se usa la aplicación. No se contacta al miembro.

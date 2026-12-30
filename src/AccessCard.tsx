@@ -1,3 +1,4 @@
+import { MemberQr } from "./member-qr";
 import { useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { ArrowLeft, Printer, QrCode, RefreshCw, Ban } from "lucide-react";
@@ -6,6 +7,7 @@ type Member = {
   id: number;
   name: string;
   qr?: string;
+  phone?: string;
   status: string;
   plan?: string;
   end?: string;
@@ -84,6 +86,11 @@ export function AccessCard({
             <button className="btn primary" onClick={() => window.print()}>
               <Printer /> Imprimir carné
             </button>
+            <MemberQr
+              token={member.qr}
+              phone={member.phone || ""}
+              id={member.id}
+            />
             <button className="btn" onClick={() => setConfirm("issue_qr")}>
               <RefreshCw /> Reemplazar QR
             </button>

@@ -476,6 +476,9 @@ function signal(ok: boolean) {
     oscillator.stop(context.currentTime + 0.3);
   } catch {}
 }
+const QrScanner = React.lazy(() =>
+  import("./scanner").then((m) => ({ default: m.QrScanner })),
+);
 function App() {
   const [media, mediaSet] = useState<Row>({});
   const { page, go, modal, show, item } = useUI();
@@ -487,6 +490,7 @@ function App() {
     [light, L] = useState(localStorage.theme === "light"),
     [reduce, R] = useState(localStorage.reduce === "1"),
     [period, P] = useState("Hoy"),
+    [cam, camera] = useState(false),
     [exit, X] = useState(false),
     [key, K] = useState(""),
     [query, Q] = useState(""),
@@ -705,6 +709,7 @@ function App() {
   useEffect(() => {
     Q("");
     E("");
+    if (page !== "access" || !user.id) camera(false);
     if (page === "access" && !modal) scan.current?.focus();
   }, [modal, page]);
   useEffect(() => {
@@ -1188,6 +1193,29 @@ function App() {
                   Registrar {exit ? "salida" : "entrada"} <I.CornerDownLeft />
                 </button>
               </form>
+              <button
+                className="btn"
+                type="button"
+                aria-pressed={cam}
+                onClick={() => camera(!cam)}
+              >
+                {cam ? <I.CameraOff /> : <I.Camera />}
+                {cam ? "Detener cámara" : "Activar cámara"}
+              </button>
+              {cam && (
+                <div className="camera">
+                  <React.Suspense fallback={<small>Preparando cámara…</small>}>
+                    <QrScanner
+                      paused={busy || !!modal}
+                      onCode={(doc) => run("access", { doc, exit })}
+                    />
+                  </React.Suspense>
+                  <small>
+                    Acerca el carné de PowerGym para registrar la{" "}
+                    {exit ? "salida" : "entrada"}.
+                  </small>
+                </div>
+              )}
             </section>
             {inside.length > 0 && (
               <>
@@ -1970,6 +1998,7 @@ function App() {
               id: person.id,
               name: person.name,
               qr: person.qr,
+              phone: person.phone,
               status: person.status,
               plan: person.plan,
             }}

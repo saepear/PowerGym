@@ -74,6 +74,34 @@ try {
   await page.getByRole("button", { name: "Imprimir carné" }).waitFor();
   const token = await readPass();
   if (token === old) throw Error("QR sin reemplazar");
+  const downloaded = page.waitForEvent("download");
+  await click("Descargar QR");
+  const image = await downloaded;
+  if (!image.suggestedFilename().endsWith(".png"))
+    throw Error("Descarga incorrecta");
+  await page.locator(".pass-actions canvas").evaluate((canvas) => {
+    window.testCard = canvas.toDataURL();
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      configurable: true,
+      value: async () => {
+        const img = new Image();
+        img.src = window.testCard;
+        await img.decode();
+        const c = document.createElement("canvas");
+        c.width = c.height = 480;
+        const stream = c.captureStream(10);
+        window.testStream = stream;
+        const draw = () => {
+          if (stream.active) {
+            c.getContext("2d").drawImage(img, 0, 0);
+            requestAnimationFrame(draw);
+          }
+        };
+        draw();
+        return stream;
+      },
+    });
+  });
   await shot("card");
   await click("Volver al perfil");
   await click("Asignar o renovar");
@@ -98,10 +126,11 @@ try {
   await click("Registrar entrada");
   await page.waitForSelector("text=Acceso denegado");
   await page.keyboard.press("Escape");
-  await page.locator(".scan input").fill(token);
-  await click("Registrar entrada");
+  await click("Activar cámara");
   await page.waitForSelector("text=Acceso permitido");
   await page.keyboard.press("Escape");
+  await click("Detener cámara");
+  await page.waitForFunction(() => !window.testStream.active);
   await page.locator(".scan select").selectOption("Salida");
   await page.locator(".scan input").fill("111");
   await click("Registrar salida");
