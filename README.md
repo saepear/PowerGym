@@ -41,11 +41,26 @@ En **Configuración → Editar configuración** se pueden cambiar los plazos de 
 5. En **Rutinas → Asignar rutina**, selecciona días y añade hasta 80 ejercicios en total. Las pausas se expresan en segundos y la carga opcional en kg. Desde **Ver rutina** puedes imprimir o crear una versión independiente. Las rutinas antiguas en texto libre siguen disponibles para lectura e impresión.
 6. En **Progreso físico**, elige un alumno y registra al menos una medida por fecha de evaluación. Se pueden registrar varias evaluaciones el mismo día. La gráfica compara la primera y última observación de la medida seleccionada y omite campos vacíos. Solo pueden acceder administradores con permiso y entrenadores autorizados para sus alumnos. Recepción y quiosco quedan excluidos incluso en cuentas anteriores. La base local y sus copias requieren protección de acceso en Windows.
 
+## Seguridad y administración
+
+- En la barra superior, abre **Seguridad de mi cuenta** con el icono de llave. Cambia tu contraseña o genera un código de recuperación después de confirmar tu contraseña actual. El código se muestra una vez. Guárdalo fuera del equipo. Generar otro código o cambiar la contraseña invalida el anterior.
+- En el inicio de sesión, **Olvidé mi contraseña** requiere usuario, código y contraseña nueva de al menos diez caracteres. Después vuelve a iniciar sesión. El inicio de sesión y la recuperación comparten un límite de cinco intentos fallidos por cuenta durante un minuto.
+- En **Usuarios y roles**, un administrador puede restablecer la contraseña de otra cuenta tras confirmar la propia. Si solo existe un administrador y pierde su contraseña y su código, no hay recuperación autónoma desde el acceso normal. El quiosco depende del administrador.
+- **Permisos** restringe acciones por cuenta de recepción o entrenador. Mantiene la consulta de los módulos de su rol. Las restricciones se aplican en Rust. El permiso sobre mediciones sigue en el vínculo deportivo. Los perfiles de administración y quiosco permanecen fijos.
+- En **Auditoría → Ver detalle** consulta actor, fecha, registros afectados y campos anteriores y posteriores. Los datos secretos y las mediciones no se incluyen como valores en la comparación. Los registros anteriores a la fase 9 conservan el detalle disponible en su fecha.
+- La recuperación sigue el patrón de [códigos de un solo uso de OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+
 ## Datos y recuperación
 
-La base se guarda en `%LOCALAPPDATA%\com.powergym.desktop\powergym.sqlite`. El primer arranque del día intenta guardar el estado previo a la jornada en la subcarpeta Copias. En el primer arranque puede estar vacío. Crea también una copia manual en Configuración después de cerrar caja y conserva una copia externa protegida. La rotación de archivos es manual.
+La base activa está en `%LOCALAPPDATA%\com.powergym.desktop\powergym.sqlite`. Cada primer arranque del día con una instalación configurada intenta generar un respaldo en la subcarpeta `Copias`. Se conservan las 14 últimas copias diarias nuevas. Las manuales y las previas a una restauración se conservan sin rotación. Los errores se muestran al administrador.
 
-Para restaurar, cierra todas las instancias, conserva el archivo actual en otra carpeta y copia el respaldo elegido con el nombre powergym.sqlite en la ruta anterior. Al abrir, verifica usuarios y último turno. No compartas la base en red. Las cuentas utilizan Argon2. La base y sus copias contienen datos personales sin cifrado de archivo. Limita el acceso a la cuenta de Windows y al almacenamiento.
+Los archivos `.pgbak` nuevos usan [DPAPI de Windows](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata). Conserva el perfil de Windows y el equipo de origen. Estos archivos no son un formato portátil entre máquinas. La base activa y las copias antiguas `.sqlite` siguen sin cifrado de archivo. No se convierten ni eliminan automáticamente. Protege el acceso al equipo y guarda una copia adicional fuera del disco. No compartas SQLite por red.
+
+1. Desde **Configuración → Crear copia local** guarda una copia manual al cerrar caja. Comprueba que aparece en la lista.
+2. Antes de restaurar, cierra las otras instancias. Elige una copia de la misma instalación, pulsa **Verificar y revisar** y comprueba las cantidades de miembros, movimientos y archivos. Para aplicar la copia, confirma tu contraseña y escribe RESTAURAR.
+3. Se crea un respaldo previo. La restauración sustituye los datos operativos, incluidos pagos, turnos y existencias. Conserva cuentas, auditoría y estado actual de los QR. Se cierra la sesión. Revisa el último turno antes de volver a operar.
+4. Si se pierde la base y la aplicación arranca con una base vacía, coloca los archivos protegidos en `Copias` y elige **Restaurar una copia existente** antes de crear el primer usuario. Introduce las credenciales de un administrador activo en esa copia. Se recuperan las cuentas y la auditoría de esa fecha. Revisa los permisos, vuelve a emitir carnés y genera nuevos códigos de recuperación.
+5. Los respaldos antiguos `.sqlite` requieren recuperación manual con PowerGym cerrado. Preserva antes la base actual en otra carpeta. Comprueba las cuentas y credenciales restauradas.
 
 ## Desarrollo
 
@@ -53,7 +68,7 @@ Para restaurar, cierra todas las instancias, conserva el archivo actual en otra 
 - `npm run tauri dev` abre la aplicación nativa y utiliza el directorio local de la aplicación.
 - `npm run dev` ofrece una vista temporal en localhost, puerto 5173, con el motor Rust en memoria. El proceso se comparte entre pestañas. No uses información real. Detén el servidor para reiniciar el entorno.
 - `npm test` prueba operaciones y restauración en Rust. Con una vista temporal recién iniciada y Chromium de Playwright instalado, `npm run check:ui` recorre el flujo de recepción, caja, inventario, ventas, agenda, rutinas, mediciones, permisos deportivos y quiosco. Los datos de prueba están aislados de la base nativa.
-- `npm run desktop` compila la interfaz y el ejecutable en `src-tauri/target/release/powergym.exe`. La copia de la raíz corresponde a la fase 8. El binario no está firmado.
+- `npm run desktop` compila la interfaz y el ejecutable en `src-tauri/target/release/powergym.exe`. La copia de la raíz corresponde a la fase 9. El binario no está firmado.
 
 ## Alcance pendiente
 

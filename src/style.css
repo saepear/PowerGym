@@ -1515,6 +1515,141 @@ input::file-selector-button {
 .pass-actions p {
   margin: 0 0 8px;
 }
+.security-form,
+.account-options,
+.security-form label,
+.backup-select label {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.security-form label,
+.backup-select label {
+  font-size: 13px;
+  gap: 7px;
+  font-weight: 550;
+}
+.security-form p,
+.account-options p {
+  margin: 0;
+  color: var(--muted);
+}
+.account-options button {
+  display: flex;
+  gap: 14px;
+  border: 1px solid var(--line);
+  padding: 18px;
+  border-radius: 12px;
+  text-align: left;
+  align-items: center;
+}
+.account-options button:hover,
+.permission-grid label:has(:checked) {
+  background: var(--tint);
+  border-color: color-mix(in srgb, var(--green) 42%, var(--line));
+}
+.account-options svg:first-child,
+.security-form b > svg,
+.backup-panel h2 svg {
+  color: var(--green);
+  width: 20px;
+}
+.account-options span {
+  flex: 1;
+}
+.account-options small {
+  display: block;
+  margin-top: 6px;
+  line-height: 1.45;
+}
+.security-form b > svg {
+  display: inline;
+}
+.security-form .actions {
+  margin: 8px 0 0;
+}
+.security-form .danger {
+  background: #ff8580;
+  color: #240808;
+}
+.permission-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.permission-grid label {
+  display: flex;
+  align-items: center;
+  background: var(--bg);
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.permission-grid input {
+  width: 16px;
+  height: 16px;
+}
+.backup-select {
+  margin-top: 18px;
+  align-items: end;
+  gap: 15px;
+  flex-wrap: wrap;
+}
+.backup-select label {
+  flex: 1;
+}
+.backup-panel small {
+  overflow-wrap: anywhere;
+}
+.audit-section {
+  border: 1px solid var(--line);
+  padding: 16px;
+  border-radius: 12px;
+}
+.audit-section h3 {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.audit-row {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr 1fr;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.audit-row b {
+  color: var(--green);
+}
+.recovery-secret {
+  font-size: 18px;
+  color: var(--green);
+  background: var(--bg);
+  padding: 18px;
+  user-select: all;
+  text-align: center;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.recover {
+  margin: 20px auto 0;
+  display: block;
+}
+.auth:has(.security-form) article {
+  padding-block: 12px;
+}
+.auth:has(.security-form) i {
+  display: none;
+}
+.auth:has(.security-form) p {
+  margin: 5px 0 14px;
+}
+.auth .security-form {
+  gap: 10px;
+}
 .pass-actions .text {
   margin-top: 8px;
 }

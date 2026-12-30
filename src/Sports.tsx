@@ -269,10 +269,12 @@ export function RoutineEditor({
   );
 }
 export function Workout({
+  permitted,
   item,
   member,
   show,
 }: {
+  permitted: boolean;
   item: Row;
   member: Row;
   show: Show;
@@ -288,7 +290,7 @@ export function Workout({
           </small>
         </div>
         <div className="flex gap-2">
-          {item.exercises && (
+          {permitted && item.exercises && (
             <button
               className="btn"
               onClick={() =>
@@ -457,6 +459,7 @@ function offset(d: string, n: number) {
   return t.toISOString().slice(0, 10);
 }
 export function Agenda({
+  permitted,
   list,
   members,
   show,
@@ -467,6 +470,7 @@ export function Agenda({
   members: Row[];
   show: Show;
   today: string;
+  permitted: (op: string) => boolean;
   physical: boolean;
 }) {
   const trainers = list("trainer");
@@ -540,25 +544,29 @@ export function Agenda({
             />
           </div>
           <div className="flex gap-2">
-            <button
-              className="btn"
-              onClick={() =>
-                show("class", { trainer: coach.id, date: day + "T09:00" })
-              }
-            >
-              <Plus />
-              Nueva clase
-            </button>
-            <button
-              className="btn primary"
-              disabled={!roster.length}
-              onClick={() =>
-                show("session", { trainer: coach.id, date: day + "T09:00" })
-              }
-            >
-              <Plus />
-              Sesión individual
-            </button>
+            {permitted("class") && (
+              <button
+                className="btn"
+                onClick={() =>
+                  show("class", { trainer: coach.id, date: day + "T09:00" })
+                }
+              >
+                <Plus />
+                Nueva clase
+              </button>
+            )}
+            {permitted("session") && (
+              <button
+                className="btn primary"
+                disabled={!roster.length}
+                onClick={() =>
+                  show("session", { trainer: coach.id, date: day + "T09:00" })
+                }
+              >
+                <Plus />
+                Sesión individual
+              </button>
+            )}
           </div>
         </div>
         <div className="sport-tabs">
@@ -593,7 +601,7 @@ export function Agenda({
                     "Sesión individual"}
               </small>
             </div>
-            {x.kind === "class" && (
+            {x.kind === "class" && permitted("reserve") && (
               <button
                 className="btn"
                 onClick={() => show("reserve", { class: x.id })}
@@ -601,12 +609,14 @@ export function Agenda({
                 Reservas
               </button>
             )}
-            <button
-              className="btn"
-              onClick={() => show("cancel_event", { ...x, event: x.kind })}
-            >
-              Cancelar sesión
-            </button>
+            {permitted("cancel_event") && (
+              <button
+                className="btn"
+                onClick={() => show("cancel_event", { ...x, event: x.kind })}
+              >
+                Cancelar sesión
+              </button>
+            )}
           </div>
         ))}
       </section>
@@ -632,12 +642,14 @@ export function Agenda({
             <button className="btn" onClick={() => show("profile", m)}>
               Ver perfil
             </button>
-            <button
-              className="btn"
-              onClick={() => show("routine", { member: m.id })}
-            >
-              Rutina
-            </button>
+            {permitted("routine") && (
+              <button
+                className="btn"
+                onClick={() => show("routine", { member: m.id })}
+              >
+                Rutina
+              </button>
+            )}
             {physical && (
               <button
                 className="btn"

@@ -1,4 +1,11 @@
 import {
+  can,
+  Backups,
+  SecurityDialog,
+  PasswordForm,
+  securityTitles,
+} from "./Security";
+import {
   Agenda,
   Evolution,
   Workout,
@@ -494,6 +501,8 @@ function App() {
     [exit, X] = useState(false),
     [key, K] = useState(""),
     [query, Q] = useState(""),
+    [recovery, setRecovery] = useState(false),
+    [loginNote, setLoginNote] = useState(""),
     [pupil, selectPupil] = useState(0),
     [receipt, H] = useState<Row>({});
   const lock = useRef(false),
@@ -634,8 +643,25 @@ function App() {
     E("");
     try {
       const res = await request(op, v);
+      if (op === "verify") {
+        show("restore", res.verification);
+        return;
+      }
+      if (op === "new_code") {
+        show("secret", { token: res.result });
+        res.result = null;
+      }
       set(res);
+      if (op === "new_code") return;
       if (!res.user) {
+        setRecovery(false);
+        setLoginNote(
+          res.recovered
+            ? "Contraseña actualizada. Inicia sesión con tu nueva contraseña."
+            : res.restored
+              ? "Copia restaurada. Inicia sesión con tus credenciales actuales."
+              : "",
+        );
         selectPupil(0);
         go("home");
         if (op === "login" || op === "setup") throw "No se pudo iniciar sesión";
@@ -733,15 +759,16 @@ function App() {
     data: Row = {},
     primary = false,
     Icon?: I.LucideIcon,
-  ) => (
-    <button
-      className={"btn " + (primary ? "primary" : "")}
-      onClick={() => show(action, data)}
-    >
-      {Icon ? <Icon /> : primary ? <I.Plus /> : null}
-      {label || forms[action][0]}
-    </button>
-  );
+  ) =>
+    !can(user, action) ? null : (
+      <button
+        className={"btn " + (primary ? "primary" : "")}
+        onClick={() => show(action, data)}
+      >
+        {Icon ? <Icon /> : primary ? <I.Plus /> : null}
+        {label || forms[action][0]}
+      </button>
+    );
   function form(op: string) {
     const base =
       op === "settings"
@@ -1155,68 +1182,77 @@ function App() {
       case "access":
         return (
           <>
-            <section className="panel scan">
-              <div className="row">
-                <h2>
-                  <I.ScanLine /> Registro de acceso
-                </h2>
-                <span className="pill">
-                  {desk ? inside.length + " dentro" : "Autoservicio"}
-                </span>
-              </div>
-              <form
-                className="tools"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  run("access", { doc: key, exit });
-                }}
-              >
-                <select
-                  value={exit ? "Salida" : "Entrada"}
-                  onChange={(e) => {
-                    X(e.target.value === "Salida");
-                    scan.current?.focus();
+            {can(user, "access") ? (
+              <section className="panel scan">
+                <div className="row">
+                  <h2>
+                    <I.ScanLine /> Registro de acceso
+                  </h2>
+                  <span className="pill">
+                    {desk ? inside.length + " dentro" : "Autoservicio"}
+                  </span>
+                </div>
+                <form
+                  className="tools"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    run("access", { doc: key, exit });
                   }}
                 >
-                  <option>Entrada</option>
-                  <option>Salida</option>
-                </select>
-                <input
-                  required
-                  autoFocus
-                  ref={scan}
-                  value={key}
-                  onChange={(e) => K(e.target.value)}
-                  placeholder="Documento o código del lector"
-                />
-                <button disabled={busy} className="btn primary">
-                  Registrar {exit ? "salida" : "entrada"} <I.CornerDownLeft />
+                  <select
+                    value={exit ? "Salida" : "Entrada"}
+                    onChange={(e) => {
+                      X(e.target.value === "Salida");
+                      scan.current?.focus();
+                    }}
+                  >
+                    <option>Entrada</option>
+                    <option>Salida</option>
+                  </select>
+                  <input
+                    required
+                    autoFocus
+                    ref={scan}
+                    value={key}
+                    onChange={(e) => K(e.target.value)}
+                    placeholder="Documento o código del lector"
+                  />
+                  <button disabled={busy} className="btn primary">
+                    Registrar {exit ? "salida" : "entrada"} <I.CornerDownLeft />
+                  </button>
+                </form>
+                <button
+                  className="btn"
+                  type="button"
+                  aria-pressed={cam}
+                  onClick={() => camera(!cam)}
+                >
+                  {cam ? <I.CameraOff /> : <I.Camera />}
+                  {cam ? "Detener cámara" : "Activar cámara"}
                 </button>
-              </form>
-              <button
-                className="btn"
-                type="button"
-                aria-pressed={cam}
-                onClick={() => camera(!cam)}
-              >
-                {cam ? <I.CameraOff /> : <I.Camera />}
-                {cam ? "Detener cámara" : "Activar cámara"}
-              </button>
-              {cam && (
-                <div className="camera">
-                  <React.Suspense fallback={<small>Preparando cámara…</small>}>
-                    <QrScanner
-                      paused={busy || !!modal}
-                      onCode={(doc) => run("access", { doc, exit })}
-                    />
-                  </React.Suspense>
-                  <small>
-                    Acerca el carné de PowerGym para registrar la{" "}
-                    {exit ? "salida" : "entrada"}.
-                  </small>
-                </div>
-              )}
-            </section>
+                {cam && (
+                  <div className="camera">
+                    <React.Suspense
+                      fallback={<small>Preparando cámara…</small>}
+                    >
+                      <QrScanner
+                        paused={busy || !!modal}
+                        onCode={(doc) => run("access", { doc, exit })}
+                      />
+                    </React.Suspense>
+                    <small>
+                      Acerca el carné de PowerGym para registrar la{" "}
+                      {exit ? "salida" : "entrada"}.
+                    </small>
+                  </div>
+                )}
+              </section>
+            ) : (
+              <section className="panel">
+                Tu cuenta permite consultar accesos. El registro está
+                desactivado.
+              </section>
+            )}
             {inside.length > 0 && (
               <>
                 <h2>Dentro del gimnasio</h2>
@@ -1392,6 +1428,7 @@ function App() {
               members={members}
               show={show}
               today={today}
+              permitted={(op) => can(user, op)}
               physical={user.physical}
             />
             {admin && (
@@ -1478,7 +1515,7 @@ function App() {
                 .sort((a, b) => a.date.localeCompare(b.date))
                 .map((x) => ({ ...x, duration: x.duration || 60 })),
               "name date trainer duration occupancy capacity waiting",
-              sport
+              sport && can(user, "class")
                 ? (x: Row) =>
                     btn("cancel_event", "Cancelar sesión", {
                       ...x,
@@ -1513,6 +1550,9 @@ function App() {
           (x: Row) =>
             x.id !== user.id && (
               <div className="flex gap-2">
+                {["Entrenador", "Recepción"].includes(x.role) &&
+                  btn("permissions", "Permisos", get("user", x.id))}
+                {btn("reset_password", "Restablecer", get("user", x.id))}
                 {x.role === "Entrenador" &&
                   btn(
                     "link",
@@ -1529,7 +1569,9 @@ function App() {
             ),
         );
       case "audit":
-        return table(list("audit"), "at actor name target");
+        return table(list("audit"), "at actor name target", (x: Row) =>
+          btn("journal", "Ver detalle", x),
+        );
       case "finance":
       case "report": {
         const heat = Array.from({ length: 7 }, () => Array(24).fill(0));
@@ -1735,20 +1777,7 @@ function App() {
                 Reducir animaciones
               </label>
             </section>
-            <section className="panel">
-              <h2>Copias de seguridad</h2>
-              <p>
-                PowerGym guarda una copia local al primer inicio del día. Las
-                copias incluyen datos personales.
-              </p>
-              <button
-                className="btn"
-                disabled={!native || busy}
-                onClick={() => run("backup")}
-              >
-                <I.DatabaseBackup /> Crear copia local
-              </button>
-            </section>
+            <Backups info={snap.backups} run={run} busy={busy} />
           </>
         );
     }
@@ -1842,7 +1871,7 @@ function App() {
                 {!a.cancel && a.member === m.id && (
                   <div className="flex gap-2">
                     {a.price > a.paid && btn("pay", "Abonar", a)}
-                    {(a.active || a.freeze) && (
+                    {can(user, "freeze") && (a.active || a.freeze) && (
                       <button
                         className="btn"
                         disabled={busy}
@@ -1890,6 +1919,18 @@ function App() {
     );
   }
   function dialog() {
+    if (securityTitles[modal])
+      return (
+        <SecurityDialog
+          key={modal}
+          op={modal}
+          item={item}
+          show={show}
+          run={run}
+          busy={busy}
+          labels={labels}
+        />
+      );
     if (modal === "routine")
       return (
         <RoutineEditor
@@ -1904,7 +1945,12 @@ function App() {
       );
     if (modal === "workout")
       return (
-        <Workout item={item} member={get("member", item.member)} show={show} />
+        <Workout
+          permitted={can(user, "routine")}
+          item={item}
+          member={get("member", item.member)}
+          show={show}
+        />
       );
     if (modal === "cancel_event")
       return (
@@ -2104,6 +2150,7 @@ function App() {
     }
   }
   const title: Row = {
+    ...securityTitles,
     profile: "Perfil del miembro",
     workout: "Rutina semanal",
     cancel_event: "Cancelar sesión",
@@ -2155,15 +2202,108 @@ function App() {
                   </i>
                   <h1>
                     {snap.setup
-                      ? "Crea el administrador de PowerGym"
-                      : "Bienvenido de nuevo"}
+                      ? recovery
+                        ? "Restaurar PowerGym"
+                        : "Crea el administrador de PowerGym"
+                      : recovery
+                        ? "Recuperar acceso"
+                        : "Bienvenido de nuevo"}
                   </h1>
                   <p>
                     {snap.setup
-                      ? "Define el aforo y crea la primera cuenta de administrador."
-                      : "Ingresa tus credenciales para continuar."}
+                      ? recovery
+                        ? "Usa una cuenta administradora de la copia. Se recuperarán los datos y las cuentas de esa fecha. Deberás volver a generar carnés y códigos de recuperación."
+                        : "Define el aforo y crea la primera cuenta de administrador."
+                      : recovery
+                        ? "Usa el código generado en Seguridad de mi cuenta. Si no lo tienes, solicita ayuda a otro administrador."
+                        : loginNote ||
+                          "Ingresa tus credenciales para continuar."}
                   </p>
-                  {form(login)}
+                  {recovery && snap.setup ? (
+                    <form
+                      className="security-form"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        run(
+                          "initialize",
+                          Object.fromEntries(new FormData(e.currentTarget)),
+                        );
+                      }}
+                    >
+                      <label>
+                        Copia protegida
+                        <select name="file">
+                          {snap.archives.map((x: Row) => (
+                            <option key={x.file}>{x.file}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Administrador
+                        <input required name="name" />
+                      </label>
+                      <label>
+                        Contraseña de la copia
+                        <input required type="password" name="current" />
+                      </label>
+                      {error && <p className="error">{error}</p>}
+                      <div className="actions">
+                        <button
+                          className="btn"
+                          type="button"
+                          onClick={() => {
+                            setRecovery(false);
+                            E("");
+                          }}
+                        >
+                          Volver
+                        </button>
+                        <button disabled={busy} className="btn primary">
+                          Restaurar
+                        </button>
+                      </div>
+                    </form>
+                  ) : recovery ? (
+                    <>
+                      <PasswordForm
+                        op="recover"
+                        run={run}
+                        item={{}}
+                        busy={busy}
+                        close={() => {
+                          E("");
+                          setRecovery(false);
+                        }}
+                      />
+                      {error && <p className="error">{error}</p>}
+                    </>
+                  ) : (
+                    <>
+                      {form(login)}
+                      {snap.setup && !!snap.archives?.length && (
+                        <button
+                          className="text recover"
+                          onClick={() => {
+                            E("");
+                            setRecovery(true);
+                          }}
+                        >
+                          Restaurar una copia existente
+                        </button>
+                      )}
+                      {!snap.setup && (
+                        <button
+                          className="text recover"
+                          onClick={() => {
+                            E("");
+                            setRecovery(true);
+                          }}
+                        >
+                          Olvidé mi contraseña
+                        </button>
+                      )}
+                    </>
+                  )}
                 </>
               )}
             </article>
@@ -2212,6 +2352,14 @@ function App() {
                 <span>{gym.name}</span>
                 <I.ChevronRight size={14} />
                 <b>{pages[page][0]}</b>
+                {user.role !== "Quiosco" && (
+                  <button
+                    title="Seguridad de mi cuenta"
+                    onClick={() => show("account", user)}
+                  >
+                    <I.KeyRound />
+                  </button>
+                )}
                 <button className="search" onClick={() => show("search")}>
                   <I.Search />
                   Buscar… <kbd>Ctrl K</kbd>
@@ -2267,6 +2415,11 @@ function App() {
                       )}
                   </div>
                 </div>
+                {snap.backups?.warning && page !== "settings" && (
+                  <button className="error" onClick={() => go("settings")}>
+                    Falló la copia de seguridad. Revisar configuración
+                  </button>
+                )}
                 {content()}
               </motion.article>
             </main>

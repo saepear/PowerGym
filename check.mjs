@@ -47,7 +47,7 @@ try {
   await click("Miembros");
   await click("Nuevo miembro");
   await shot("member");
-  await submit({ name: "Miembro prueba", doc: "111" });
+  await submit({ name: "Miembro prueba", doc: "111", phone: "3000000000" });
   await click("Carné QR");
   await click("Generar QR");
   async function readPass() {
@@ -102,6 +102,26 @@ try {
       },
     });
   });
+  await page.evaluate(() => {
+    window.open = (url) => {
+      window.testChat = url;
+      return null;
+    };
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        write: async (items) => {
+          window.testCopy = await items[0].getType("image/png");
+        },
+      },
+    });
+  });
+  await click("Abrir WhatsApp");
+  await page.waitForFunction(
+    () =>
+      window.testChat === "https://wa.me/573000000000" &&
+      window.testCopy?.size > 0,
+  );
   await shot("card");
   await click("Volver al perfil");
   await click("Asignar o renovar");
@@ -299,10 +319,41 @@ try {
   if (!(await page.locator("[name=physical]").isChecked()))
     throw Error("Permiso perdido");
   await submit({ trainer: 1 });
+  await click("Permisos");
+  await page.locator(".permission-grid [name=routine]").uncheck();
+  await shot("permissions");
+  await click("Guardar permisos");
+  await page.waitForSelector(".permission-grid", { state: "detached" });
+  await click("Auditoría");
+  await click("Ver detalle");
+  await page.getByText("Acciones restringidas", { exact: true }).waitFor();
+  await shot("journal");
+  await page.keyboard.press("Escape");
+  await click("Seguridad de mi cuenta");
+  await page
+    .getByRole("button", { name: /Generar código de recuperación/ })
+    .click();
+  await submit({ current: "onlytesting" });
+  const token2 = await page.locator(".recovery-secret").innerText();
+  await click("Ya lo guardé");
+  await click("Cerrar sesión");
+  await click("Olvidé mi contraseña");
+  await submit({
+    name: "Admin",
+    token: token2,
+    password: "test-changed",
+    repeat: "test-changed",
+  });
+  await page.getByText(/Contraseña actualizada/).waitFor();
+  await submit({ name: "Admin", password: "test-changed" });
+  await click("Usuarios y roles");
   await click("Nuevo usuario");
   await submit({ name: "Terminal", password: "sample-only", role: 1 });
   await click("Cerrar sesión");
   await submit({ name: "Coach", password: "sample-only" });
+  await click("Rutinas");
+  if (await page.getByRole("button", { name: "Asignar rutina" }).count())
+    throw Error("Permiso no aplicado");
   await click("Entrenadores");
   await page.getByText("Trabajo de fuerza", { exact: true }).waitFor();
   await click("Progreso físico");

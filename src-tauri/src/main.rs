@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod backups;
 mod commerce;
+mod security;
 mod sports;
 #[cfg(test)]
 mod sports_tests;
@@ -118,6 +120,7 @@ struct Gym {
     db: SqliteConnection,
     user: i64,
     dir: Option<PathBuf>,
+    backup_warning: String,
 }
 impl Gym {
     async fn open(dir: Option<PathBuf>) -> Result<Self> {
@@ -130,40 +133,58 @@ impl Gym {
         }
         let mut db = SqliteConnection::connect_with(&opt).await.map_err(err)?;
         sqlx::raw_sql("CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)));
+CREATE TABLE IF NOT EXISTS failures(account INTEGER,stamp INTEGER);
+CREATE TABLE IF NOT EXISTS installation(origin TEXT NOT NULL);
+INSERT INTO installation SELECT hex(randomblob(16)) WHERE NOT EXISTS(SELECT 1 FROM installation);
 CREATE TABLE IF NOT EXISTS media(member INTEGER,kind TEXT,body TEXT,PRIMARY KEY(member,kind)); CREATE UNIQUE INDEX IF NOT EXISTS usernames ON records(lower(json_extract(data,'$.name'))) WHERE kind='user';
 CREATE UNIQUE INDEX IF NOT EXISTS docs ON records(json_extract(data,'$.doc')) WHERE kind='member';
 CREATE TRIGGER IF NOT EXISTS immutable BEFORE UPDATE ON records WHEN old.kind in ('audit','payment','access','stock') BEGIN SELECT RAISE(ABORT,'Historial protegido'); END;
 CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(ABORT,'Historial protegido'); END;").execute(&mut db).await.map_err(err)?;
-        Ok(Self { db, user: 0, dir })
-    }
-    async fn backup(&mut self, auto: bool) -> Result<String> {
-        let folder = self
-            .dir
-            .as_ref()
-            .ok_or("Disponible en PowerGym de escritorio")?
-            .join("Copias");
-        std::fs::create_dir_all(&folder).map_err(err)?;
-        let stamp = Local::now()
-            .format(if auto {
-                "%Y-%m-%d"
-            } else {
-                "%Y-%m-%d_%H%M%S%3f"
-            })
-            .to_string();
-        let path = folder.join(format!("PowerGym-{stamp}.sqlite"));
-        if !path.exists() {
-            sqlx::query("VACUUM INTO ?")
-                .bind(path.to_string_lossy().to_string())
-                .execute(&mut self.db)
-                .await
-                .map_err(err)?;
-        }
-        Ok(path.display().to_string())
+        Ok(Self {
+            db,
+            user: 0,
+            dir,
+            backup_warning: String::new(),
+        })
     }
     async fn run(&mut self, op: &str, v: V) -> Result<V> {
-        if op == "logout" {
-            self.user = 0;
+        let result = self.operation(op, v).await;
+        if let Err(message) = &result {
+            if op == "backup" {
+                self.backup_warning = message.clone();
+            }
+            if self.user != 0
+                && (matches!(
+                    op,
+                    "restore"
+                        | "verify"
+                        | "backup"
+                        | "change_password"
+                        | "new_code"
+                        | "reset_password"
+                        | "permissions"
+                ) || message == "Operación no permitida")
+            {
+                let actor: String = sqlx::query_scalar(
+                    "SELECT json_extract(data,'$.name') FROM records WHERE id=? AND kind='user'",
+                )
+                .bind(self.user)
+                .fetch_one(&mut self.db)
+                .await
+                .map_err(err)?;
+                security::log(
+                    &mut self.db,
+                    &actor,
+                    "denied",
+                    "Operación rechazada",
+                    self.user,
+                )
+                .await?;
+            }
         }
+        result
+    }
+    async fn operation(&mut self, op: &str, v: V) -> Result<V> {
         let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await.map_err(err)?;
         if op == "media" {
             let role:Option<String>=sqlx::query_scalar("SELECT json_extract(data,'$.role') FROM records WHERE id=? AND kind='user' AND coalesce(json_extract(data,'$.disabled'),0)=0").bind(self.user).fetch_optional(&mut *tx).await.map_err(err)?;
@@ -192,6 +213,39 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
         .map(|x| serde_json::from_str(x).map_err(err))
         .collect::<Result<_>>()?;
         let setup = rows(&r, "user").next().is_none();
+        if setup && r.is_empty() && op == "initialize" {
+            let now = Local::now().timestamp();
+            let attempts: i64 = sqlx::query_scalar("SELECT count(*) FROM failures WHERE stamp>?")
+                .bind(now - 60)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(err)?;
+            if attempts >= 5 {
+                return Err("Demasiados intentos. Espera un minuto".into());
+            }
+            sqlx::query("INSERT INTO failures VALUES(0,?)")
+                .bind(now)
+                .execute(&mut *tx)
+                .await
+                .map_err(err)?;
+            tx.commit().await.map_err(err)?;
+            let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await.map_err(err)?;
+            let count: i64 = sqlx::query_scalar("SELECT count(*) FROM records")
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(err)?;
+            if count != 0 {
+                return Err("La base ya tiene datos".into());
+            }
+            backups::initialize(&mut tx, &self.dir, &v).await?;
+            tx.commit().await.map_err(err)?;
+            return Ok(json!({"setup":false,"restored":true}));
+        }
+        if setup && op != "setup" {
+            return Ok(
+                json!({"setup":true,"archives":if r.is_empty(){backups::summary(&self.dir,"")["files"].clone()}else{V::Null}}),
+            );
+        }
         let mut uid = self.user;
         let now = Local::now();
         let today = now.date_naive();
@@ -200,20 +254,14 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
         let mut result = V::Null;
         let mut changes: Vec<(&str, V)> = vec![];
         let mut title = String::new();
-        if op == "login" {
-            let u = rows(&r, "user")
-                .find(|u| {
-                    s(u, "name").to_lowercase() == s(&v, "name").to_lowercase()
-                        && u["disabled"] != true
-                })
-                .ok_or("Credenciales incorrectas")?;
-            Argon2::default()
-                .verify_password(
-                    s(&v, "password").as_bytes(),
-                    &PasswordHash::new(s(u, "hash")).map_err(err)?,
-                )
-                .map_err(|_| "Credenciales incorrectas")?;
-            uid = n(u, "id");
+        if op == "login" || op == "recover" {
+            uid = match security::authenticate(&mut tx, &r, &v, op == "recover").await {
+                Ok(id) => id,
+                Err(message) => {
+                    tx.commit().await.map_err(err)?;
+                    return Err(message);
+                }
+            };
             title = "Inicio de sesión".into();
         }
         if uid == 0 && !(setup && op == "setup") {
@@ -248,10 +296,74 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 json!({"name":label,"amount":amount,"method":method,"category":category,"shift":sh["id"],"member":mid,"operator":me["name"]}),
             )
         };
+        if security::blocked(&me, op) {
+            return Err("Operación no permitida".into());
+        }
         match op {
             "read" | "login" => {}
-            "backup" if admin => {
-                title = "Copia de seguridad".into();
+            "logout" => {
+                security::log(&mut tx, s(&me, "name"), "logout", "Cierre de sesión", uid).await?;
+                tx.commit().await.map_err(err)?;
+                self.user = 0;
+                return Ok(json!({"setup":false}));
+            }
+            "backup" if admin => {}
+            "restore" | "verify" if admin => {
+                result = backups::manage(&mut tx, &self.dir, &me, &v, op == "restore").await?;
+                let event = if op == "restore" {
+                    "Restauración"
+                } else {
+                    "Copia verificada"
+                };
+                security::log(
+                    &mut tx,
+                    s(&me, "name"),
+                    op,
+                    &format!("{} · {} {}", event, s(&v, "file"), s(&result, "previous")),
+                    uid,
+                )
+                .await?;
+                tx.commit().await.map_err(err)?;
+                if op == "restore" {
+                    self.user = 0;
+                    return Ok(json!({"setup":false,"restored":true}));
+                }
+                return Ok(json!({"verification":result}));
+            }
+            "permissions" if admin && id != uid => {
+                let mut account = find(&r, "user", id)?.clone();
+                security::permissions(&mut account, &v)?;
+                title = format!("Permisos · {}", s(&account, "name"));
+                changes.push(("user", account));
+            }
+            "new_code" if role != "Quiosco" => {
+                security::confirm(&me, &v)?;
+                let mut account = me.clone();
+                let token = security::token();
+                account["recovery"] = security::hash(&token)?.into();
+                result = token.into();
+                title = "Código de recuperación generado".into();
+                changes.push(("user", account));
+            }
+            "change_password" | "recover" | "reset_password"
+                if op != "reset_password" || (admin && uid != id) =>
+            {
+                let mut account = if op == "reset_password" {
+                    find(&r, "user", id)?.clone()
+                } else {
+                    me.clone()
+                };
+                if op != "recover" {
+                    security::confirm(&me, &v)?;
+                }
+                security::replace(&mut account, &v)?;
+                let action = match op {
+                    "recover" => "Recuperación",
+                    "reset_password" => "Restablecimiento administrativo",
+                    _ => "Cambio de contraseña",
+                };
+                title = format!("{action} · {}", s(&account, "name"));
+                changes.push(("user", account));
             }
             "setup" | "user" if admin && (op != "setup" || setup) => {
                 need(&v, "name")?;
@@ -270,10 +382,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 if rows(&r, "user").any(|u| s(u, "name").to_lowercase() == name.to_lowercase()) {
                     return Err("Usuario ya registrado".into());
                 }
-                let hash = Argon2::default()
-                    .hash_password(pass.as_bytes(), &SaltString::generate(&mut OsRng))
-                    .map_err(err)?
-                    .to_string();
+                let hash = security::hash(pass)?;
                 let mut account = json!({"name":name,"hash":hash,"role":role,"physical":setup||(role=="Administrador"&&v["physical"]==true)});
                 if role == "Entrenador" {
                     sports::link(&r, &mut account, &v)?;
@@ -804,13 +913,15 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
             _ => return Err("Operación no permitida".into()),
         }
 
+        let mut journal = vec![];
         let mut target = 0;
         if !title.is_empty() {
             changes.push(("audit",json!({"name":title,"actor":if setup{name}else{s(&me,"name")},"op":op,"member":mid})))
         }
         for (kind, mut item) in changes {
             if kind == "audit" {
-                item["target"] = target.into()
+                item["target"] = target.into();
+                item["changes"] = json!(journal);
             }
             if kind == "stock" && target > 0 && matches!(op, "sale" | "refund" | "stock") {
                 item["ticket"] = target.into();
@@ -822,6 +933,11 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 item["at"] = json!(at);
             }
             let key = n(&item, "id");
+            let delta = if kind == "audit" {
+                vec![]
+            } else {
+                security::diff(kind, find(&r, kind, key).unwrap_or(&V::Null), &item)
+            };
             let key = if key > 0 {
                 sqlx::query("UPDATE records SET data=? WHERE id=? AND kind=?")
                     .bind(item.to_string())
@@ -871,6 +987,9 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                         .map_err(err)?;
                 }
             }
+            if kind != "audit" {
+                journal.push(json!({"kind":kind,"id":key,"fields":delta}));
+            }
             if kind == "user" && setup {
                 uid = key
             }
@@ -882,12 +1001,20 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
             r.insert(0, item);
         }
         tx.commit().await.map_err(err)?;
+        if op == "recover" {
+            self.user = 0;
+            return Ok(json!({"setup":false,"recovered":true}));
+        }
         self.user = uid;
         if op == "backup" {
-            result = self.backup(false).await?.into()
+            let file = self.backup(false).await?;
+            self.backup_warning.clear();
+            result = format!("Copia guardada · {file}").into();
+            let audit:String=sqlx::query_scalar("SELECT json_set(data,'$.id',id,'$.kind',kind) FROM records WHERE kind='audit' ORDER BY id DESC LIMIT 1").fetch_one(&mut self.db).await.map_err(err)?;
+            r.insert(0, serde_json::from_str(&audit).map_err(err)?);
         }
         let mut user = find(&r, "user", uid)?.clone();
-        user.as_object_mut().unwrap().remove("hash");
+        security::public(&mut user);
         if user["role"] == "Quiosco" {
             let gym = rows(&r, "settings").next();
             return Ok(json!({"user":user,"data":{"settings":[gym]},"result":result,"today":t}));
@@ -903,7 +1030,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
             match k.as_str() {
                 "user" | "audit" | "machine" | "service" if !admin => continue,
                 "user" => {
-                    a.as_object_mut().unwrap().remove("hash");
+                    security::public(&mut a);
                 }
                 "progress" if user["physical"] != true => continue,
                 "routine" if !sport => continue,
@@ -938,7 +1065,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
             data["member"] = ms.into();
         }
         Ok(
-            json!({"user":user,"data":data,"result":result,"today":t,"target":target,"forecast":forecast,"finance":finance}),
+            json!({"user":user,"data":data,"result":result,"today":t,"target":target,"forecast":forecast,"finance":finance,"backups":admin.then(||backups::summary(&self.dir,&self.backup_warning))}),
         )
     }
 }
@@ -957,6 +1084,46 @@ async fn execute(state: tauri::State<'_, Mutex<Gym>>, op: String, v: V) -> Resul
     state.lock().await.run(&op, v).await
 }
 
+#[tauri::command]
+async fn open_chat(state: tauri::State<'_, Mutex<Gym>>, phone: String) -> Result<()> {
+    if !(7..=15).contains(&phone.len()) || !phone.bytes().all(|c| c.is_ascii_digit()) {
+        return Err("Teléfono no válido".into());
+    }
+    let mut gym = state.lock().await;
+    let uid = gym.user;
+    let account: String = sqlx::query_scalar("SELECT data FROM records WHERE id=? AND kind='user'")
+        .bind(uid)
+        .fetch_one(&mut gym.db)
+        .await
+        .map_err(err)?;
+    let me: V = serde_json::from_str(&account).map_err(err)?;
+    if !matches!(s(&me, "role"), "Administrador" | "Recepción")
+        || me["disabled"] == true
+        || security::blocked(&me, "member")
+    {
+        return Err("Operación no permitida".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("rundll32.exe")
+            .creation_flags(0x08000000)
+            .args([
+                "url.dll,FileProtocolHandler",
+                &format!("https://wa.me/{phone}"),
+            ])
+            .spawn()
+            .map_err(err)?;
+    }
+    security::log(
+        &mut gym.db,
+        s(&me, "name"),
+        "chat",
+        "Apertura de chat para compartir carné",
+        uid,
+    )
+    .await
+}
 fn main() {
     #[cfg(debug_assertions)]
     if std::env::args().any(|s| s == "--sandbox") {
@@ -982,12 +1149,12 @@ fn main() {
             let mut gym = tauri::async_runtime::block_on(Gym::open(Some(dir)))
                 .map_err(std::io::Error::other)?;
             if let Err(e) = tauri::async_runtime::block_on(gym.backup(true)) {
-                eprintln!("{e}");
+                gym.backup_warning = e;
             }
             app.manage(Mutex::new(gym));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![execute])
+        .invoke_handler(tauri::generate_handler![execute, open_chat])
         .run(tauri::generate_context!())
         .expect("PowerGym");
 }
@@ -1013,14 +1180,84 @@ mod tests {
             .await
             .unwrap()["target"]
             .clone();
-        let path = g.backup(false).await.unwrap();
-        g.db.close().await.unwrap();
-        let target = dir.join("restore");
-        std::fs::create_dir_all(&target).unwrap();
-        std::fs::copy(path, target.join("powergym.sqlite")).unwrap();
-        let mut restored = Gym::open(Some(target)).await.unwrap();
+        g.run("issue_qr", json!({"member":id})).await.unwrap();
+        let file = g.backup(false).await.unwrap();
+        g.run("revoke_qr", json!({"member":id})).await.unwrap();
+        let new_dir = dir.join("empty");
+        std::fs::create_dir_all(new_dir.join("Copias")).unwrap();
+        std::fs::copy(
+            dir.join("Copias").join(&file),
+            new_dir.join("Copias").join(&file),
+        )
+        .unwrap();
+        let mut fresh = Gym::open(Some(new_dir)).await.unwrap();
+        assert!(fresh
+            .run(
+                "initialize",
+                json!({"file":file,"name":"A","current":"wrong"})
+            )
+            .await
+            .is_err());
+        let recovered = fresh
+            .run(
+                "initialize",
+                json!({"file":file,"name":"A","current":"credentials"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(recovered["restored"], true);
+        let data = fresh.run("login", auth.clone()).await.unwrap();
+        assert_eq!(data["data"]["member"][0]["id"], id);
+        assert!(data["data"]["member"][0]["qr"].is_null());
+        fresh.db.close().await.unwrap();
+        g.run("member", json!({"name":"New","doc":"124"}))
+            .await
+            .unwrap();
+        assert!(g
+            .run(
+                "restore",
+                json!({"file":file,"current":"wrong","confirmation":"RESTAURAR"})
+            )
+            .await
+            .is_err());
+        let damaged = dir.join("Copias").join("PowerGym-damaged.pgbak");
+        std::fs::write(&damaged, b"damaged").unwrap();
+        assert!(g.run("restore",json!({"file":"PowerGym-damaged.pgbak","current":"credentials","confirmation":"RESTAURAR"})).await.is_err());
+        assert!(g
+            .run("verify", json!({"file":"../powergym.sqlite"}))
+            .await
+            .is_err());
+        assert_eq!(
+            g.run("read", json!({})).await.unwrap()["data"]["member"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let report = g.run("verify", json!({"file":file})).await.unwrap();
+        assert_eq!(report["verification"]["members"], 1);
+        let ok = g
+            .run(
+                "restore",
+                json!({"file":file,"current":"credentials","confirmation":"RESTAURAR"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok["restored"], true);
+        let mut restored = g;
         assert!(restored.run("read", json!({})).await.unwrap()["data"].is_null());
-        restored.run("login", auth).await.unwrap();
+        let logged = restored.run("login", auth).await.unwrap();
+        assert_eq!(logged["data"]["member"].as_array().unwrap().len(), 1);
+        assert!(logged["data"]["member"][0]["qr"].is_null());
+        assert!(logged["backups"]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["type"] == "Antes de restaurar"));
+        assert!(sqlx::query("DELETE FROM records WHERE kind='audit'")
+            .execute(&mut restored.db)
+            .await
+            .is_err());
         assert!(restored.run("media", json!({"id":id})).await.unwrap()["photo"].is_string());
         restored
             .run(
@@ -1037,6 +1274,83 @@ mod tests {
         assert!(restored.run("media", json!({"id":id})).await.is_err());
         restored.db.close().await.unwrap();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[tokio::test]
+    async fn account_security() {
+        let mut g = Gym::open(None).await.unwrap();
+        let auth = json!({"name":"Admin","password":"first-long-test","capacity":1});
+        g.run("setup", auth.clone()).await.unwrap();
+        let code = g
+            .run("new_code", json!({"current":"first-long-test"}))
+            .await
+            .unwrap()["result"]
+            .clone();
+        let recovery = json!({"name":"Admin","token":code,"password":"different-test","repeat":"different-test"});
+        g.run("logout", json!({})).await.unwrap();
+        let ok = g.run("recover", recovery.clone()).await.unwrap();
+        assert_eq!(ok["recovered"], true);
+        assert!(g.run("recover", recovery).await.is_err());
+        assert!(g.run("login", auth).await.is_err());
+        let state = g
+            .run("login", json!({"name":"Admin","password":"different-test"}))
+            .await
+            .unwrap();
+        assert!(
+            !state.to_string().contains(code.as_str().unwrap())
+                && !state.to_string().contains("$argon2")
+        );
+        let id = g
+            .run(
+                "user",
+                json!({"name":"Desk","role":"Recepción","password":"first-long-test"}),
+            )
+            .await
+            .unwrap()["target"]
+            .clone();
+        g.run(
+            "permissions",
+            json!({"id":id,"denied":["member","shift","subscribe"]}),
+        )
+        .await
+        .unwrap();
+        g.run("reset_password",json!({"id":id,"current":"different-test","password":"sample-password","repeat":"sample-password"})).await.unwrap();
+        g.run("login", json!({"name":"Desk","password":"sample-password"}))
+            .await
+            .unwrap();
+        for op in [
+            "member",
+            "open",
+            "issue_qr",
+            "cancel",
+            "pay",
+            "permissions",
+            "backup",
+        ] {
+            assert_eq!(
+                g.run(op, json!({"opening":5,"name":"M","doc":"2"}))
+                    .await
+                    .unwrap_err(),
+                "Operación no permitida"
+            );
+        }
+        g.run(
+            "change_password",
+            json!({"current":"sample-password","password":"another-pass","repeat":"another-pass"}),
+        )
+        .await
+        .unwrap();
+        g.run("logout", json!({})).await.unwrap();
+        for _ in 0..5 {
+            assert!(g
+                .run("login", json!({"name":"Desk","password":"incorrect"}))
+                .await
+                .is_err());
+        }
+        assert!(g
+            .run("login", json!({"name":"Desk","password":"another-pass"}))
+            .await
+            .unwrap_err()
+            .contains("Demasiados"));
     }
     #[tokio::test]
     async fn operations() {
