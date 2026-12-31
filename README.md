@@ -1,6 +1,12 @@
-# PowerGym 0.1 · Windows x64
+# PowerGym 0.2.0 · Windows x64
 
 Versión piloto para Windows con WebView2. Admite uso local y varias sucursales con servidor central. Los montos se registran en pesos colombianos enteros. La fecha y hora de operación corresponden al equipo local o al servidor de la red.
+
+## Fase 15 · Distribución de escritorio
+
+[Instalador Windows x64](updates/PowerGym-Setup.exe) · [Guía de instalación, licencias y publicación](COMERCIAL.md)
+
+La prueba por instalación dura 30 días. El panel **Licencia y actualizaciones** permite activar sin internet, verificar la versión y elegir si se instalan las actualizaciones automáticamente. Las actualizaciones llevan una firma de Tauri asociada a la versión. La firma Authenticode de Windows sigue pendiente.
 
 ## Fase 14 · Rendimiento y escalabilidad
 
@@ -148,7 +154,7 @@ Los archivos `.pgbak` nuevos usan [DPAPI de Windows](https://learn.microsoft.com
 - `npm run tauri dev` abre la aplicación nativa y utiliza el directorio local de la aplicación.
 - `npm run dev` ofrece una vista temporal en localhost, puerto 5173, con el motor Rust en memoria. El proceso se comparte entre pestañas. No uses información real. Detén el servidor para reiniciar el entorno.
 - `npm test` prueba operaciones y restauración en Rust. Con una vista temporal recién iniciada y Chromium de Playwright instalado, `npm run check:ui` recorre el flujo de recepción, caja, inventario, ventas, agenda, rutinas, mediciones, permisos deportivos y quiosco. Los datos de prueba están aislados de la base nativa. Para mantener el QR simulado visible durante un minuto, ejecuta `$env:POWERGYM_LONG="1"` en PowerShell antes de `npm run check:ui`.
-- `npm run desktop` compila la interfaz y el ejecutable en `src-tauri/target/release/powergym.exe`. La copia de la raíz corresponde a la fase 14. El binario no está firmado.
+- `npm run desktop` compila la interfaz y el ejecutable en `src-tauri/target/release/powergym.exe`. La copia de la raíz corresponde a la fase 15. El binario no tiene firma Authenticode.
 
 ## Alcance pendiente
 

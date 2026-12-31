@@ -3,10 +3,12 @@ mod backups;
 mod central;
 mod commerce;
 mod communications;
+mod distribution;
 mod gate;
 #[cfg(test)]
 mod gate_tests;
 mod history;
+mod license;
 mod loyalty;
 mod network;
 #[cfg(test)]
@@ -1226,6 +1228,18 @@ async fn execute(
     if window.label() != "main" {
         return Err("Acceso restringido".into());
     }
+    if !license::allowed(&op)
+        && window
+            .state::<Mutex<license::License>>()
+            .lock()
+            .await
+            .status()?["active"]
+            != true
+    {
+        return Err(
+            "Activa una licencia para continuar. Puedes consultar registros y hacer copias.".into(),
+        );
+    }
     let prepare = op == "message" && v["status"] == "Preparado";
     let result = state.lock().await.route(&op, v).await?;
     #[cfg(windows)]
@@ -1246,7 +1260,16 @@ async fn execute(
                 .map_err(err)?;
         }
     }
-    if result["site"].is_null() && op == "read" && result["user"]["id"].is_number() {
+    if result["site"].is_null()
+        && op == "read"
+        && result["user"]["id"].is_number()
+        && window
+            .state::<Mutex<license::License>>()
+            .lock()
+            .await
+            .status()?["active"]
+            == true
+    {
         let app = window.app_handle().clone();
         tauri::async_runtime::spawn(async move {
             if communications::dispatch(app).await.is_err() {
@@ -1283,6 +1306,15 @@ async fn open_chat(
             .all(|x| x.is_ascii_alphanumeric() || b"+/=".contains(&x))
     {
         return Err("Imagen inválida".into());
+    }
+    if window
+        .state::<Mutex<license::License>>()
+        .lock()
+        .await
+        .status()?["active"]
+        != true
+    {
+        return Err("Activa una licencia para preparar carnés".into());
     }
     let mut gym = state.lock().await;
     let uid = gym.user;
@@ -1388,12 +1420,41 @@ async fn chat_person(gym: &mut Gym, member: i64, token: &str) -> Result<(String,
     }
     Ok((s(&person, "phone").to_owned(), s(&me, "name").to_owned()))
 }
+fn profile() -> Result<PathBuf> {
+    Ok(
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Perfil de Windows no disponible")?)
+            .join("com.powergym.desktop"),
+    )
+}
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     if matches!(
         args.get(1).map(String::as_str),
+        Some("--license-info" | "--activate-license")
+    ) {
+        let result = (|| -> Result<()> {
+            let path = profile()?;
+            let mut lic = license::License::open(path.clone())?;
+            if args[1] == "--activate-license" {
+                lic.activate(
+                    &std::fs::read_to_string(args.get(2).ok_or("Falta el archivo")?)
+                        .map_err(err)?,
+                )?;
+            }
+            std::fs::write(path.join("license-info.json"), lic.status()?.to_string()).map_err(err)
+        })();
+        if result.is_err() {
+            std::process::exit(1)
+        }
+        return;
+    }
+    if matches!(
+        args.get(1).map(String::as_str),
         Some("--central" | "--import-branch")
     ) {
+        let Ok(_instance) = profile().and_then(|dir| distribution::instance(&dir)) else {
+            std::process::exit(1)
+        };
         if let Err(e) = tauri::async_runtime::block_on(central::start(args)) {
             eprintln!("{e}");
             std::process::exit(1)
@@ -1419,8 +1480,14 @@ fn main() {
         return;
     }
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
+            app.manage(distribution::instance(&dir).map_err(std::io::Error::other)?);
+            app.manage(distribution::Pending::default());
+            app.manage(Mutex::new(
+                license::License::open(dir.clone()).map_err(std::io::Error::other)?,
+            ));
             let mut gym = tauri::async_runtime::block_on(Gym::open(Some(dir)))
                 .map_err(std::io::Error::other)?;
             if let Err(e) = tauri::async_runtime::block_on(gym.backup(true)) {
@@ -1436,7 +1503,12 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![execute, open_chat])
+        .invoke_handler(tauri::generate_handler![
+            execute,
+            open_chat,
+            distribution::product,
+            distribution::update
+        ])
         .run(tauri::generate_context!())
         .expect("PowerGym");
 }

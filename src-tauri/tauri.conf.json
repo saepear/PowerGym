@@ -1,1 +1,60 @@
-{"productName":"PowerGym","version":"0.1.0","identifier":"com.powergym.desktop","build":{"frontendDist":"../dist","devUrl":"http://localhost:5173","beforeDevCommand":"npm run dev","beforeBuildCommand":"npm run build"},"app":{"windows":[{"title":"PowerGym","width":1380,"height":920,"minWidth":990,"minHeight":700,"decorations":false}],"security":{"csp":"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost 'self'"}}, "bundle":{"active":false,"icon":["icons/icon.ico"]}}
+{
+  "productName": "PowerGym",
+  "version": "0.2.0",
+  "identifier": "com.powergym.desktop",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "PowerGym",
+        "width": 1380,
+        "height": 920,
+        "minWidth": 990,
+        "minHeight": 700,
+        "decorations": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": [
+      "icons/icon.ico"
+    ],
+    "targets": [
+      "nsis"
+    ],
+    "publisher": "PowerGym",
+    "shortDescription": "Gestión de gimnasios y sucursales",
+    "windows": {
+      "allowDowngrades": false,
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "Spanish"
+        ],
+        "startMenuFolder": "PowerGym",
+        "installerIcon": "icons/icon.ico"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNERTI2QUM0MTNFNDk4RkQKUldUOW1PUVR4R3JpUFJkZ0p4RXpLSFhmODV2WnR2d0htZm5DdDZMYTBMb1R2elJkdE1hVnpScW4K",
+      "requireSignedVersion": true,
+      "endpoints": [
+        "https://raw.githubusercontent.com/saepear/PowerGym/develop/updates/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

@@ -36,6 +36,10 @@ La aplicación admite SQLite local o un servidor PostgreSQL con sedes independie
 5. **Deporte.** La fase 8 cubre la agenda, las rutinas semanales, el historial de mediciones y la vinculación de cuentas a fichas deportivas.
 6. **Funciones avanzadas.** Funciona sin internet. Hay carnés QR, detección de inactividad, recordatorios internos, mapa de calor y estimación estadística agregada. Hay fidelización con puntos, recompensas y referidos. Las sedes se administran desde el inicio de sesión. Los avisos externos utilizan WhatsApp con revisión manual o integración de Meta. La huella y el torniquete requieren conocer el hardware. El modo en red consulta cambios cada cinco segundos. El modo local funciona por separado.
 
+## Fase 15 · Distribución y activación
+
+Instalador NSIS por usuario, licencias locales temporales o permanentes y canal de actualizaciones firmado con instalación automática opcional. Consulta [COMERCIAL.md](COMERCIAL.md). Falta un certificado Authenticode de editor y validar una actualización entre dos versiones publicadas en una instalación independiente.
+
 ## Antes del uso comercial
 
 Se probaron operaciones en bases temporales y lectura del QR por cámara simulada, permisos, recuperación y restauración. Quedan pruebas con periféricos, volumen de datos y jornadas reales, revisión de seguridad y restauraciones periódicas. La fase 14 incorpora paginación en el servidor para auditoría y accesos, agregados de asistencia, índices y adjuntos bajo demanda. La prueba con 40.000 movimientos históricos se describe en README.md. Queda medir la carga con grandes cantidades de socios, pagos y equipos concurrentes.

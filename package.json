@@ -1,12 +1,14 @@
 {
   "name": "powergym",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "PowerGym para Windows",
   "scripts": {
     "test": "cargo test --manifest-path src-tauri/Cargo.toml",
     "dev": "vite --strictPort",
     "build": "tsc && vite build",
     "tauri": "tauri",
+    "installer": "tauri build --bundles nsis",
+    "release": "pwsh -NoProfile -File tools/release.ps1",
     "desktop": "tauri build --no-bundle",
     "check:ui": "node check.mjs"
   },

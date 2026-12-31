@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::Path};
 
 #[cfg(windows)]
-fn crypt(data: &[u8], protect: bool) -> Result<Vec<u8>> {
+pub(crate) fn crypt(data: &[u8], protect: bool) -> Result<Vec<u8>> {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::*};
     let input = CRYPT_INTEGER_BLOB {
@@ -46,7 +46,7 @@ fn crypt(data: &[u8], protect: bool) -> Result<Vec<u8>> {
     }
 }
 #[cfg(not(windows))]
-fn crypt(_: &[u8], _: bool) -> Result<Vec<u8>> {
+pub(crate) fn crypt(_: &[u8], _: bool) -> Result<Vec<u8>> {
     Err("Las copias protegidas requieren Windows".into())
 }
 
@@ -249,6 +249,9 @@ fn filename(kind: &str) -> String {
 }
 impl Gym {
     pub async fn backup(&mut self, auto: bool) -> Result<String> {
+        self.snapshot(auto, false).await
+    }
+    pub async fn snapshot(&mut self, auto: bool, upgrade: bool) -> Result<String> {
         let path = folder(&self.dir)?;
         let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await.map_err(err)?;
         let is_setup: i64 =
@@ -259,8 +262,14 @@ impl Gym {
         if is_setup == 0 {
             return Ok(String::new());
         }
-        let kind = if auto { "auto" } else { "manual" };
-        if auto {
+        let kind = if upgrade {
+            "previa"
+        } else if auto {
+            "auto"
+        } else {
+            "manual"
+        };
+        if auto && !upgrade {
             let prefix = format!("PowerGym-{}_", Local::now().format("%Y-%m-%d"));
             if catalog(&path)?
                 .iter()

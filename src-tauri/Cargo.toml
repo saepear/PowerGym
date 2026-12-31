@@ -1,8 +1,12 @@
 [package]
 name="powergym"
 default-run="powergym"
-version="0.1.0"
+autobins=false
+version="0.2.0"
 edition="2021"
+[[bin]]
+name="powergym"
+path="src/main.rs"
 [build-dependencies]
 tauri-build= { version = "2", features = [] }
 [dependencies]
@@ -13,9 +17,14 @@ serde_json="1"
 sqlx= {version="0.8",default-features=false,features= ["sqlite", "postgres", "tls-native-tls", "runtime-tokio"] }
 tokio= {version="1",features= ["macros", "rt-multi-thread", "sync"] }
 argon2= {version="0.5",features= ["std"] }
-chrono="0.4"
+chrono= {version="0.4",features= ["serde"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json"] }
+tauri-plugin-updater = "2"
+ed25519-dalek = "2"
+base64 = "0.22"
 [target.'cfg(windows)'.dependencies]
 windows-sys= {version="0.61.2",features= ["Win32_Foundation", "Win32_Security_Cryptography"] }
 [profile.dev]
 debug=0
+[dev-dependencies]
+minisign-verify="0.3.2"

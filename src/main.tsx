@@ -1,3 +1,4 @@
+import { Commercial } from "./Commercial";
 import { Branches } from "./Branches";
 import { Loyalty, Wallet, LoyaltyForm } from "./Loyalty";
 import { Communications, Contact, Rule, Message } from "./Communications";
@@ -1256,7 +1257,7 @@ function App() {
   }, [page]);
   useEffect(() => {
     function keyboard(e: KeyboardEvent) {
-      if (!user.id || kiosk) return;
+      if (!user.id || kiosk || document.querySelector("dialog[open]")) return;
       if (e.ctrlKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         if (!modal) show("search");
@@ -2326,9 +2327,32 @@ function App() {
       case "settings":
         return (
           <>
+            {native && (
+              <section className="panel row">
+                <div>
+                  <h2>
+                    <I.ShieldCheck /> PowerGym
+                  </h2>
+                  <small>
+                    Licencia de esta instalación y actualizaciones de Windows
+                  </small>
+                </div>
+                <button
+                  className="btn"
+                  onClick={() =>
+                    window.dispatchEvent(new Event("product-panel"))
+                  }
+                >
+                  Licencia y actualizaciones
+                </button>
+              </section>
+            )}
             <section className="panel">
               <h2>{gym.name}</h2>
-              <p>Capacidad de {gym.capacity} personas · COP · Base local</p>
+              <p>
+                Capacidad de {gym.capacity} personas · COP ·{" "}
+                {snap.site ? "Servidor central" : "Base local"}
+              </p>
               <p>
                 La campana avisa de vencimientos durante los últimos{" "}
                 {gym.renew_days} días de vigencia y de inactividad a partir de{" "}
@@ -2973,6 +2997,7 @@ function App() {
         className={"app " + (light ? "light " : "") + (reduce ? "reduce" : "")}
       >
         {!kiosk && <WindowBar />}
+        {native && !kiosk && <Commercial signedIn={!!user.id} admin={admin} />}
         {user.id > 0 && (offline || stale) && (
           <div className="site-offline" role="status">
             {offline

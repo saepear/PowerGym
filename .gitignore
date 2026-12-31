@@ -6,3 +6,12 @@ src-tauri/gen
 *.sqlite*
 *.db*
 *.exe
+*.dpapi
+*.pglic
+*.key
+*.pem
+*.pfx
+*.p12
+.env*
+!updates/PowerGym-Setup.exe
+local/
