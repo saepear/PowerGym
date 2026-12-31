@@ -268,14 +268,17 @@ function Table({
   actions,
   compact = false,
   empty = "Sin registros todavía",
+  remote,
 }: {
   rows: Row[];
   cols: string;
   actions?: (x: Row) => React.ReactNode;
   compact?: boolean;
   empty?: string;
+  remote?: { kind: string; rev?: number };
 }) {
   const [q, Q] = useState(""),
+    [term, termSet] = useState(""),
     [sort, S] = useState<SortingState>([]),
     [from, F] = useState(""),
     [to, T] = useState("");
@@ -287,7 +290,21 @@ function Table({
       y: number;
       value: string;
       key: string;
-    } | null>(null);
+    } | null>(null),
+    [pagination, pageSet] = useState({ pageIndex: 0, pageSize: 10 }),
+    [found, foundSet] = useState<{
+      rows: Row[];
+      total: number;
+      filtered: number;
+      facets: Record<string, string[]>;
+      failure: string;
+    }>({ rows: [], total: 0, filtered: 0, facets: {}, failure: "" }),
+    [loading, loadingSet] = useState(false);
+  const serial = useRef(0),
+    config = useRef(remote);
+  config.current = remote;
+  const remoteKind = remote?.kind || "",
+    remoteRev = remote?.rev || 0;
   const temporal = [
     "measured",
     "date",
@@ -317,7 +334,7 @@ function Table({
   const filtered = Object.entries(conditions).filter(([, v]) => v);
   const count = filtered.length + Number(!!from || !!to);
   const query = normalize(q);
-  const data = rows.filter((x) => {
+  const local = rows.filter((x) => {
     const day = temporal ? String(x[temporal] || "").slice(0, 10) : "";
     if ((from || to) && (!day || day < from || (!!to && day > to)))
       return false;
@@ -326,6 +343,66 @@ function Table({
       (!query || keys.some((k) => normalize(x[k]).includes(query)))
     );
   });
+  const data = remoteKind ? found.rows : local;
+  const allCount = remoteKind ? found.total : rows.length;
+  const matchCount = remoteKind ? found.filtered : local.length;
+  const sortBy = sort[0]?.id || "",
+    sortDir = sort[0] ? (sort[0].desc ? "desc" : "asc") : "",
+    filtersKey = JSON.stringify(conditions);
+  useEffect(() => {
+    if (!remoteKind) return;
+    const id = setTimeout(() => termSet(q), 200);
+    return () => clearTimeout(id);
+  }, [q, remoteKind]);
+  useEffect(() => {
+    if (!remoteKind) return;
+    const current = ++serial.current;
+    loadingSet(true);
+    historyQuery({
+      kind: remoteKind,
+      page: pagination.pageIndex,
+      size: pagination.pageSize,
+      q: term,
+      from,
+      to,
+      sort: sortBy,
+      dir: sortDir,
+      filters: conditions,
+    })
+      .then((res) => {
+        if (current !== serial.current) return;
+        foundSet({
+          rows: res.rows || [],
+          total: res.total || 0,
+          filtered: res.filtered || 0,
+          facets: res.facets || {},
+          failure: "",
+        });
+        loadingSet(false);
+      })
+      .catch((e) => {
+        if (current !== serial.current) return;
+        foundSet({
+          rows: [],
+          total: 0,
+          filtered: 0,
+          facets: {},
+          failure: String(e),
+        });
+        loadingSet(false);
+      });
+  }, [
+    remoteKind,
+    remoteRev,
+    pagination.pageIndex,
+    pagination.pageSize,
+    term,
+    from,
+    to,
+    sortBy,
+    sortDir,
+    filtersKey,
+  ]);
   const table = useReactTable<Row>({
     data,
     columns: keys.map((k) => ({
@@ -375,8 +452,14 @@ function Table({
         return String(a);
       },
     })),
-    state: { sorting: sort },
+    state: { sorting: sort, pagination },
     onSortingChange: S,
+    onPaginationChange: pageSet,
+    manualSorting: !!remoteKind,
+    manualPagination: !!remoteKind,
+    pageCount: remoteKind
+      ? Math.max(1, Math.ceil(found.filtered / pagination.pageSize))
+      : undefined,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
@@ -387,22 +470,42 @@ function Table({
       table.getState().pagination.pageIndex >= Math.max(1, table.getPageCount())
     )
       table.setPageIndex(0);
-  }, [data.length]);
+  }, [matchCount, allCount, pagination.pageSize]);
   function reset() {
     Q("");
+    termSet("");
     F("");
     T("");
     filter({});
     table.setPageIndex(0);
   }
-  function csv() {
-    const content = [
-      keys.map((k) => labels[k]),
-      ...table
+  async function csv() {
+    let list: any[][];
+    if (remoteKind) {
+      try {
+        const res = await historyQuery({
+          kind: remoteKind,
+          page: 0,
+          size: 200,
+          all: true,
+          q: term,
+          from,
+          to,
+          sort: sortBy,
+          dir: sortDir,
+          filters: conditions,
+        });
+        list = (res.rows || []).map((x: Row) => keys.map((k) => x[k]));
+      } catch (e) {
+        foundSet((f) => ({ ...f, failure: String(e) }));
+        return;
+      }
+    } else {
+      list = table
         .getSortedRowModel()
-        .rows.map(({ original: x }) => keys.map((k) => x[k])),
-    ]
-      .map((row) =>
+        .rows.map(({ original: x }) => keys.map((k) => x[k]));
+    }
+    const content = [keys.map((k) => labels[k]), ...list].map((row) =>
         row
           .map(
             (a) =>
@@ -461,14 +564,14 @@ function Table({
               </button>
             )}
             <small className="ml-auto" aria-live="polite">
-              {data.length === rows.length
-                ? rows.length
-                : data.length + " de " + rows.length}{" "}
-              {rows.length === 1 ? "registro" : "registros"}
+              {matchCount === allCount
+                ? allCount
+                : matchCount + " de " + allCount}{" "}
+              {allCount === 1 ? "registro" : "registros"}
             </small>
             <button
               className="btn"
-              disabled={!data.length}
+              disabled={!matchCount || loading}
               onClick={csv}
               title="Exportar resultados ordenados"
             >
@@ -517,15 +620,16 @@ function Table({
                     }}
                   >
                     <option value="">Todos</option>
-                    {Array.from(
-                      new Set(
-                        rows.map((x) => String(x[k] ?? "")).filter(Boolean),
-                      ),
-                    )
-                      .sort()
-                      .map((v) => (
-                        <option key={v}>{v}</option>
-                      ))}
+                    {(remoteKind
+                      ? found.facets[k] || []
+                      : Array.from(
+                          new Set(
+                            rows.map((x) => String(x[k] ?? "")).filter(Boolean),
+                          ),
+                        ).sort()
+                    ).map((v) => (
+                      <option key={v}>{v}</option>
+                    ))}
                   </select>
                 </label>
               ))}
@@ -632,7 +736,18 @@ function Table({
       {!data.length && (
         <div className="empty">
           <I.Inbox />
-          <b>{q || count ? "Sin coincidencias" : empty}</b>
+          <b>
+            {remoteKind
+              ? found.failure ||
+                (loading
+                  ? "Cargando historial…"
+                  : q || count
+                    ? "Sin coincidencias"
+                    : empty)
+              : q || count
+                ? "Sin coincidencias"
+                : empty}
+          </b>
           {!compact && (
             <small>
               {q || count
@@ -642,7 +757,7 @@ function Table({
           )}
         </div>
       )}
-      {data.length > 10 && (
+      {matchCount > 10 && (
         <div className="tools justify-end">
           <select
             className="mr-auto"
@@ -687,6 +802,7 @@ async function request(op: string, v: Row) {
   if (res.error) throw res.error;
   return res;
 }
+const historyQuery = (v: Row) => request("history", v);
 function App() {
   const [media, mediaSet] = useState<Row>({});
   const { page, go, modal, show, item } = useUI();
@@ -705,7 +821,8 @@ function App() {
     [recovery, setRecovery] = useState(false),
     [loginNote, setLoginNote] = useState(""),
     [pupil, selectPupil] = useState(0),
-    [receipt, H] = useState<Row>({});
+    [receipt, H] = useState<Row>({}),
+    [memberAccess, memberAccessSet] = useState<Row[]>([]);
   const dirty = useRef(false),
     modalBox = useRef<HTMLDivElement>(null),
     toastTimer = useRef(0);
@@ -799,6 +916,19 @@ function App() {
       live = false;
     };
   }, [item.id, modal, desk]);
+  useEffect(() => {
+    memberAccessSet([]);
+    if (modal !== "profile" || !desk) return;
+    let live = true;
+    request("history", { kind: "access", member: item.id, size: 100 })
+      .then((a) => {
+        if (live) memberAccessSet(a.rows || []);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [item.id, modal, desk, snap.rev]);
   const allowed =
     user.role === "Quiosco"
       ? ["access"]
@@ -814,7 +944,7 @@ function App() {
                 .includes(k),
         );
   const access = list("access"),
-    entries = access.filter((x) => x.status === "Entrada"),
+    summary: Row = snap.summary || {},
     inside = members.filter((m) => m.inside),
     active = members.filter((x) => x.status === "Activa"),
     due = active.filter(
@@ -824,22 +954,6 @@ function App() {
     ),
     pct = Math.round((100 * inside.length) / (gym.capacity || 1));
   const idle = active
-    .map(
-      (m) =>
-        ({
-          ...m,
-          absent: Math.floor(
-            (Date.parse(today) -
-              Date.parse(
-                (entries.find((x) => x.member === m.id)?.at || m.at).slice(
-                  0,
-                  10,
-                ),
-              )) /
-              86400000,
-          ),
-        }) as Row,
-    )
     .filter((m) => m.absent >= gym.idle_days)
     .sort((a, b) => b.absent - a.absent);
   const notices = desk
@@ -1229,17 +1343,14 @@ function App() {
       );
     const delta =
       revenue(current) - revenue(payments.filter((x) => x.at.startsWith(prev)));
-    const visits = entries.filter((x) =>
-      period === "Hoy"
-        ? x.at.startsWith(today)
-        : period === "Este mes"
-          ? x.at.startsWith(month)
-          : Date.parse(today) - Date.parse(x.at.slice(0, 10)) < 7 * 86400000,
-    );
-    const hours = Array.from({ length: 12 }, (_, i) => ({
+    const visits: number[] =
+      summary.visits?.[
+        period === "Hoy" ? "today" : period === "Este mes" ? "month" : "week"
+      ] || Array(12).fill(0);
+    const totalVisits = visits.reduce((a, b) => a + b, 0);
+    const hours = visits.map((count, i) => ({
       label: String(2 * i).padStart(2, "0") + ":00",
-      count: visits.filter((x) => Math.floor(+x.at.slice(11, 13) / 2) === i)
-        .length,
+      count,
     }));
     return (
       <>
@@ -1287,10 +1398,10 @@ function App() {
             </div>
             <small>
               <b className="dot" />{" "}
-              {visits.length === 1
+              {totalVisits === 1
                 ? "1 entrada registrada"
-                : visits.length + " entradas registradas"}
-              {visits.length > 0 &&
+                : totalVisits + " entradas registradas"}
+              {totalVisits > 0 &&
                 " · Mayor afluencia desde las " +
                   hours.reduce((a, b) => (a.count >= b.count ? a : b)).label}
             </small>
@@ -1492,8 +1603,8 @@ function App() {
   }
   function content() {
     const edit = (x: Row) => btn(page, "Editar", x);
-    const table = (rows: Row[], cols: string, actions?: any) => (
-      <Table key={cols} {...{ rows, cols, actions }} />
+    const table = (rows: Row[], cols: string, actions?: any, remote?: any) => (
+      <Table key={cols} {...{ rows, cols, actions, remote }} />
     );
     const print = (x: Row) => (
       <button
@@ -1594,10 +1705,9 @@ function App() {
                 show={show}
                 modal={modal}
                 profile={(id) => show("profile", get("member", id))}
-                records={access}
                 count={inside.length}
                 capacity={gym.capacity}
-                today={today}
+                stats={summary.today || {}}
               />
             ) : (
               <section className="panel">
@@ -1607,7 +1717,10 @@ function App() {
             {desk && (
               <>
                 <h2>Movimientos de acceso</h2>
-                {table(access, "at name status reason source note")}
+                {table([], "at name status reason source note", undefined, {
+                  kind: "access",
+                  rev: snap.rev,
+                })}
                 {!!inside.length && (
                   <>
                     <h2>Dentro del gimnasio</h2>
@@ -1947,17 +2060,15 @@ function App() {
             ),
         );
       case "audit":
-        return table(list("audit"), "at actor name target", (x: Row) =>
-          btn("journal", "Ver detalle", x),
+        return table(
+          [],
+          "at actor name target",
+          (x: Row) => btn("journal", "Ver detalle", x),
+          { kind: "audit", rev: snap.rev },
         );
       case "finance":
       case "report": {
-        const heat = Array.from({ length: 7 }, () => Array(24).fill(0));
-        for (const x of entries)
-          if (x.at.startsWith(month))
-            heat[(new Date(x.at.slice(0, 10)).getUTCDay() + 6) % 7][
-              +x.at.slice(11, 13)
-            ]++;
+        const heat: number[][] = summary.heat || Array.from({ length: 7 }, () => Array(24).fill(0));
         const peak = Math.max(1, ...heat.flat());
         const byPlan = [
           ...new Set(
@@ -2121,9 +2232,7 @@ function App() {
                 {table(
                   members.map((m) => ({
                     ...m,
-                    count: entries.filter(
-                      (x) => x.member === m.id && x.at.startsWith(month),
-                    ).length,
+                    count: summary.attendance?.[m.id] || 0,
                   })),
                   "name plan count",
                 )}
@@ -2358,7 +2467,7 @@ function App() {
           <Table compact rows={own("payment")} cols="at name amount method" />
         )}
         {desk && tab === "Asistencia" && (
-          <Table compact rows={own("access")} cols="at status reason" />
+          <Table compact rows={memberAccess} cols="at status reason" />
         )}
         {sport && tab === "Rutinas" && (
           <>

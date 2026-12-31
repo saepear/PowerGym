@@ -202,8 +202,7 @@ export function Station({
   profile,
   count,
   capacity,
-  records,
-  today,
+  stats,
 }: {
   cfg: Row;
   reader: Reader;
@@ -216,31 +215,17 @@ export function Station({
   profile: (id: number) => void;
   count: number;
   capacity: number;
-  records: Row[];
-  today: string;
+  stats: Row;
 }) {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!modal) input.current?.focus({ preventScroll: true });
   }, [modal]);
-  const daily = records.filter((a) => a.at.startsWith(today));
-  const stats = [
+  const cards = [
     ["Dentro ahora", count + " / " + capacity, I.Users],
-    [
-      "Entradas hoy",
-      daily.filter((a) => a.status === "Entrada").length,
-      I.LogIn,
-    ],
-    [
-      "Salidas hoy",
-      daily.filter((a) => a.status === "Salida").length,
-      I.LogOut,
-    ],
-    [
-      "Denegados hoy",
-      daily.filter((a) => a.status === "Denegado").length,
-      I.ShieldAlert,
-    ],
+    ["Entradas hoy", stats.in || 0, I.LogIn],
+    ["Salidas hoy", stats.out || 0, I.LogOut],
+    ["Denegados hoy", stats.denied || 0, I.ShieldAlert],
   ] as const;
   return (
     <div className="station">
@@ -257,7 +242,7 @@ export function Station({
         </div>
       ) : (
         <div className="gate-stats">
-          {stats.map(([caption, value, Icon]) => (
+          {cards.map(([caption, value, Icon]) => (
             <div key={caption}>
               <Icon />
               <div>

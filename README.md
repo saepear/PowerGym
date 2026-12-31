@@ -26,7 +26,7 @@ Versión piloto para un equipo con WebView2. Los montos se registran en pesos co
 ## Fase 10 · Navegación y formularios
 
 - Usa **Ctrl + K** para buscar un módulo o miembro por nombre, documento o teléfono. Selecciona con las flechas y pulsa Enter.
-- En las tablas, combina filtros, ordena por encabezado y haz clic derecho en una celda para copiar su valor o filtrar por él. La exportación CSV conserva los filtros y el orden.
+- En las tablas, combina filtros, ordena por encabezado y haz clic derecho en una celda para copiar su valor o filtrar por él. La exportación CSV conserva los filtros y el orden. Movimientos de acceso y auditoría se consultan por páginas desde la base; el resto de tablas se filtran en memoria.
 - Los pasos de los formularios guiados llevan al campo correspondiente. **Ctrl + Enter** permite confirmar el formulario. Al cerrar con cambios pendientes se puede seguir editando o descartarlos.
 - En el perfil, las pestañas de pagos, asistencia, rutinas y progreso dependen de los permisos de la cuenta.
 

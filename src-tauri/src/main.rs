@@ -4,6 +4,7 @@ mod commerce;
 mod gate;
 #[cfg(test)]
 mod gate_tests;
+mod history;
 mod security;
 mod sports;
 #[cfg(test)]
@@ -136,6 +137,13 @@ CREATE TABLE IF NOT EXISTS installation(origin TEXT NOT NULL);
 INSERT INTO installation SELECT hex(randomblob(16)) WHERE NOT EXISTS(SELECT 1 FROM installation);
 CREATE TABLE IF NOT EXISTS media(member INTEGER,kind TEXT,body TEXT,PRIMARY KEY(member,kind)); CREATE UNIQUE INDEX IF NOT EXISTS usernames ON records(lower(json_extract(data,'$.name'))) WHERE kind='user';
 CREATE UNIQUE INDEX IF NOT EXISTS docs ON records(json_extract(data,'$.doc')) WHERE kind='member';
+CREATE INDEX IF NOT EXISTS kinds ON records(kind, id);
+CREATE INDEX IF NOT EXISTS access_at ON records(json_extract(data,'$.at')) WHERE kind='access';
+CREATE INDEX IF NOT EXISTS access_entry ON records(json_extract(data,'$.member'), id) WHERE kind='access' AND json_extract(data,'$.status')='Entrada';
+CREATE INDEX IF NOT EXISTS access_member ON records(json_extract(data,'$.member'), id) WHERE kind='access' AND json_extract(data,'$.status') IN ('Entrada','Salida');
+CREATE INDEX IF NOT EXISTS access_source ON records(json_extract(data,'$.source')) WHERE kind='access';
+CREATE INDEX IF NOT EXISTS access_status ON records(json_extract(data,'$.status')) WHERE kind='access';
+CREATE INDEX IF NOT EXISTS audit_actor ON records(json_extract(data,'$.actor')) WHERE kind='audit';
 CREATE TRIGGER IF NOT EXISTS immutable BEFORE UPDATE ON records WHEN old.kind in ('audit','payment','access','stock') BEGIN SELECT RAISE(ABORT,'Historial protegido'); END;
 CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(ABORT,'Historial protegido'); END;").execute(&mut db).await.map_err(err)?;
         Ok(Self {
@@ -183,6 +191,9 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
         result
     }
     async fn operation(&mut self, op: &str, v: V) -> Result<V> {
+        if op == "history" {
+            return self.history(v).await;
+        }
         let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await.map_err(err)?;
         if op == "media" {
             let role:Option<String>=sqlx::query_scalar("SELECT json_extract(data,'$.role') FROM records WHERE id=? AND kind='user' AND coalesce(json_extract(data,'$.disabled'),0)=0").bind(self.user).fetch_optional(&mut *tx).await.map_err(err)?;
@@ -202,7 +213,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
             return Ok(out);
         }
         let mut r: Vec<V> = sqlx::query_scalar::<_, String>(
-            "SELECT json_set(data,'$.id',id,'$.kind',kind) FROM records ORDER BY id DESC",
+            "SELECT json_set(data,'$.id',id,'$.kind',kind) FROM records WHERE kind NOT IN ('access','audit') ORDER BY id DESC",
         )
         .fetch_all(&mut *tx)
         .await
@@ -277,6 +288,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
         let id = n(&v, "id");
         let mid = n(&v, "member");
         let gate_cfg = gate::config(&r);
+        r.extend(history::gate_state(&mut tx).await?);
         if matches!(op, "login" | "read" | "access") {
             gate::sweep(&mut tx, &mut r, now.naive_local(), &gate_cfg).await?;
         }
@@ -1031,19 +1043,23 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
         let forecast = admin.then(|| renewals(&r, today));
         sports::attendance(&mut r);
         sports::scope(&mut r, &mut user);
+        let inside: std::collections::HashSet<_> = gate::latest(&r)
+            .into_iter()
+            .filter(|(_, a)| a["status"] == "Entrada")
+            .map(|(id, _)| id)
+            .collect();
         let mut data = json!({});
         for mut a in r {
             let k = s(&a, "kind").to_owned();
             match k.as_str() {
-                "user" | "audit" | "machine" | "service" if !admin => continue,
+                "access" | "audit" => continue,
+                "user" | "machine" | "service" if !admin => continue,
                 "user" => {
                     security::public(&mut a);
                 }
                 "progress" if user["physical"] != true => continue,
                 "routine" if !sport => continue,
-                "payment" | "product" | "supplier" | "shift" | "access" | "stock" if !desk => {
-                    continue
-                }
+                "payment" | "product" | "supplier" | "shift" | "stock" if !desk => continue,
                 "member" => {
                     if !desk {
                         a = json!({"name":a["name"],"id":a["id"],"trainer":a["trainer"],"at":a["at"]});
@@ -1064,20 +1080,50 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
             }
             data[&k].as_array_mut().unwrap().push(a);
         }
-        let active: std::collections::HashSet<_> =
-            gate::latest(data["access"].as_array().map_or(&[], |v| v.as_slice()))
-                .into_iter()
-                .filter(|(_, a)| a["status"] == "Entrada")
-                .map(|(id, _)| id)
-                .collect();
         if let Some(members) = data["member"].as_array_mut() {
+            let last = history::last_entries(&mut self.db).await?;
             for m in members {
-                m["inside"] = active.contains(&n(m, "id")).into();
+                m["inside"] = inside.contains(&n(m, "id")).into();
+                let since = last.get(&n(m, "id")).map(String::as_str).unwrap_or(s(m, "at"));
+                m["absent"] = day(since.get(..10).unwrap_or(""))
+                    .map(|d| (today - d).num_days().max(0))
+                    .unwrap_or(0)
+                    .into();
             }
         }
+        let mut summary = V::Null;
+        if desk {
+            data["access"] = json!(history::recent(&mut self.db, 100).await?);
+            summary = history::summary(&mut self.db, today).await?;
+        }
+        let rev = history::rev(&mut self.db).await?;
         Ok(
-            json!({"user":user,"gate":gate,"data":data,"result":result,"today":t,"target":target,"forecast":forecast,"finance":finance,"backups":admin.then(||backups::summary(&self.dir,&self.backup_warning))}),
+            json!({"user":user,"gate":gate,"data":data,"result":result,"today":t,"target":target,"forecast":forecast,"finance":finance,"summary":summary,"rev":rev,"backups":admin.then(||backups::summary(&self.dir,&self.backup_warning))}),
         )
+    }
+    async fn history(&mut self, v: V) -> Result<V> {
+        let me: Option<String> = sqlx::query_scalar(
+            "SELECT json_set(data,'$.id',id,'$.kind',kind) FROM records WHERE id=? AND kind='user' AND coalesce(json_extract(data,'$.disabled'),0)=0",
+        )
+        .bind(self.user)
+        .fetch_optional(&mut self.db)
+        .await
+        .map_err(err)?;
+        let Some(me) = me else {
+            return Err("La sesión terminó".into());
+        };
+        let me: V = serde_json::from_str(&me).map_err(err)?;
+        let role = s(&me, "role");
+        let kind = s(&v, "kind");
+        let allowed = match kind {
+            "access" => role == "Administrador" || role == "Recepción",
+            "audit" => role == "Administrador",
+            _ => return Err("Historial no disponible".into()),
+        };
+        if !allowed {
+            return Err("Operación no permitida".into());
+        }
+        history::page(&mut self.db, kind, &v).await
     }
 }
 
@@ -1484,6 +1530,118 @@ mod tests {
             .run("progress", json!({"member":m,"kg":50}))
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn history_paging_filters_and_access_summary() {
+        use chrono::{Datelike, Timelike};
+        let mut g = Gym::open(None).await.unwrap();
+        g.run(
+            "setup",
+            json!({"name":"Admin","password":"credentials","gym":"Gym","capacity":10}),
+        )
+        .await
+        .unwrap();
+        let plan = g
+            .run("plan", json!({"name":"P","days":30,"price":100,"limit":0}))
+            .await
+            .unwrap()["target"]
+            .clone();
+        let jose = g
+            .run("member", json!({"name":"José Pérez","doc":"2"}))
+            .await
+            .unwrap()["target"]
+            .clone();
+        g.run("member", json!({"name":"Ana","doc":"1"}))
+            .await
+            .unwrap();
+        g.run("open", json!({"opening":0})).await.unwrap();
+        g.run(
+            "subscribe",
+            json!({"member":jose,"plan":plan,"paid":100,"discount":0,"method":"Efectivo"}),
+        )
+        .await
+        .unwrap();
+        g.run("access", json!({"doc":"2"})).await.unwrap();
+        g.run("access", json!({"doc":"1"})).await.unwrap();
+        g.run("access", json!({"doc":"999"})).await.unwrap();
+        let first = g
+            .run("history", json!({"kind":"access","size":2,"page":0}))
+            .await
+            .unwrap();
+        assert_eq!(first["total"], 3);
+        assert_eq!(first["filtered"], 3);
+        let rows = first["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["name"], "Sin identificar");
+        assert_eq!(rows[1]["status"], "Denegado");
+        assert!(first["facets"]["status"].to_string().contains("Entrada"));
+        let second = g
+            .run("history", json!({"kind":"access","size":2,"page":1}))
+            .await
+            .unwrap();
+        let rows = second["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["status"], "Entrada");
+        assert_eq!(rows[0]["name"], "José Pérez");
+        let fold = g
+            .run("history", json!({"kind":"access","q":"JOSE"}))
+            .await
+            .unwrap();
+        assert_eq!(fold["filtered"], 1);
+        assert_eq!(fold["rows"][0]["name"], "José Pérez");
+        let denied = g
+            .run("history", json!({"kind":"access","filters":{"status":"Denegado"}}))
+            .await
+            .unwrap();
+        assert_eq!(denied["filtered"], 2);
+        let sorted = g
+            .run("history", json!({"kind":"access","sort":"name","dir":"asc"}))
+            .await
+            .unwrap();
+        assert_eq!(sorted["rows"][0]["name"], "Ana");
+        let mine = g
+            .run("history", json!({"kind":"access","member":jose}))
+            .await
+            .unwrap();
+        assert_eq!(mine["filtered"], 1);
+        let audit = g
+            .run("history", json!({"kind":"audit","size":100}))
+            .await
+            .unwrap();
+        assert!(audit["total"].as_i64().unwrap() > 3);
+        assert!(audit["facets"]["actor"].to_string().contains("Admin"));
+        let state = g.run("read", json!({})).await.unwrap();
+        assert_eq!(state["summary"]["today"]["in"], 1);
+        assert_eq!(state["summary"]["today"]["denied"], 2);
+        assert_eq!(state["summary"]["visits"]["today"].as_array().unwrap().iter().filter_map(|x| x.as_i64()).sum::<i64>(), 1);
+        assert_eq!(state["summary"]["attendance"][jose.to_string()], 1);
+        let today = Local::now().date_naive();
+        let hour = Local::now().hour() as usize;
+        assert_eq!(
+            state["summary"]["heat"][today.weekday().num_days_from_monday() as usize][hour],
+            1
+        );
+        assert_eq!(state["data"]["member"][0]["absent"], 0);
+        assert!(state["rev"].as_i64().unwrap() > 0);
+        let receptionist = g
+            .run(
+                "user",
+                json!({"name":"R","password":"credentials","role":"Recepción"}),
+            )
+            .await
+            .unwrap()["target"]
+            .clone();
+        let _ = receptionist;
+        g.run("logout", json!({})).await.unwrap();
+        g.run("login", json!({"name":"R","password":"credentials"}))
+            .await
+            .unwrap();
+        assert!(g.run("history", json!({"kind":"access","size":1})).await.is_ok());
+        assert_eq!(
+            g.run("history", json!({"kind":"audit"})).await.unwrap_err(),
+            "Operación no permitida"
+        );
     }
 
     #[tokio::test]

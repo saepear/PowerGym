@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 export default defineConfig({
   optimizeDeps: { include: ["jsqr"] },
+  server: { watch: { ignored: ["**/src-tauri/**"] } },
   plugins: [
     react(),
     tailwindcss(),
