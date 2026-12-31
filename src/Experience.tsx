@@ -13,6 +13,8 @@ export const subtitles: Record<string, string> = {
   plan: "Consulta tarifas, vigencias y saldos de las membresías.",
   promo:
     "Gestiona los descuentos y revisa cuántas veces se ha usado cada código.",
+  loyalty:
+    "Consulta saldos, gestiona recompensas y reconoce la permanencia de tus miembros.",
   communications:
     "Programa recordatorios, gestiona autorizaciones y revisa el historial de WhatsApp.",
   access: "Identifica al miembro con su documento, tarjeta o carné QR.",

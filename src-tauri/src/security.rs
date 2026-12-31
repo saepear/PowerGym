@@ -49,6 +49,7 @@ pub fn public(account: &mut V) {
 }
 pub fn blocked(me: &V, op: &str) -> bool {
     let key = match op {
+        "redeem" | "refer" => "loyalty",
         "issue_qr" | "revoke_qr" => "member",
         "pay" | "freeze" | "cancel" => "subscribe",
         "open" | "close" => "shift",
@@ -65,6 +66,7 @@ pub fn permissions(account: &mut V, v: &V) -> Result<()> {
             "member",
             "subscribe",
             "access",
+            "loyalty",
             "shift",
             "movement",
             "sale",
@@ -114,6 +116,22 @@ pub fn diff(_kind: &str, old: &V, new: &V) -> Vec<V> {
                 | "discount"
                 | "start"
                 | "end"
+                | "points"
+                | "event"
+                | "reward"
+                | "enabled"
+                | "bonus"
+                | "expiry"
+                | "renew"
+                | "visit"
+                | "refer"
+                | "step"
+                | "rank"
+                | "gold"
+                | "silver"
+                | "months"
+                | "silver_bonus"
+                | "gold_bonus"
                 | "used"
                 | "limit"
                 | "family_limit"

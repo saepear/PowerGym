@@ -13,6 +13,18 @@ Versión piloto para un equipo con WebView2. Los montos se registran en pesos co
 7. Para abrir el punto de venta, crea los productos y registra sus unidades en Inventario. Consulta el flujo comercial más abajo.
 8. El administrador crea y deshabilita cuentas. Los entrenadores necesitan una ficha vinculada. El permiso de progreso físico se gestiona por cuenta.
 
+## Fase 12 · Fidelización y retención
+
+1. Como administrador, abre **Fidelización → Configurar programa**. Revisa las reglas y activa el programa. Empieza pausado y sin recompensas. Las operaciones previas no generan puntos retroactivos.
+2. En **Recompensas**, crea los beneficios e indica su costo en puntos y categoría mínima. Para canjear, abre **Miembros → Ver puntos** en Fidelización o la pestaña del perfil. Recepción necesita permiso para registrar referidos y canjes.
+3. Para registrar un referido, abre la ficha del nuevo miembro antes de su primera inscripción e introduce el código de otro miembro con una membresía pagada y sin cancelar. El referente gana el bono una vez cuando el nuevo miembro completa el pago de su primer plan.
+
+Se premian la primera entrada de cada día, las compras identificadas por bloques de precio y las renovaciones pagadas en su totalidad. Los bonos de Plata, Oro y permanencia se suman al renovar. La antigüedad parte del alta del miembro. La categoría depende de los puntos históricos netos, sin descontar canjes ni vencimientos.
+
+El sistema consume primero los puntos que vencen antes. Las devoluciones y cancelaciones compensan los puntos correspondientes incluso si se pausa el programa. Si ya se usaron, el saldo puede quedar negativo y se recupera con futuras acreditaciones. El historial está en **Movimientos**.
+
+Un canje de producto retira una unidad disponible del inventario. Los descuentos y días extra generan un código personal de un solo uso para aplicar en el formulario de membresía. La entrega manual requiere que el personal entregue el beneficio.
+
 ## Fase 11 · Comunicaciones
 
 En **Administración → Comunicaciones** el administrador puede revisar la bandeja, modificar nueve automatizaciones, gestionar contactos y consultar el historial. La recepción con permiso para editar miembros también puede registrar el consentimiento desde **Miembros → Ver perfil → Contacto**. El consentimiento se vincula al teléfono. Al cambiar de número se requiere autorización para el nuevo destino. Una restauración desactiva los permisos y devuelve las reglas automáticas a revisión.
@@ -118,7 +130,7 @@ Los archivos `.pgbak` nuevos usan [DPAPI de Windows](https://learn.microsoft.com
 - `npm run tauri dev` abre la aplicación nativa y utiliza el directorio local de la aplicación.
 - `npm run dev` ofrece una vista temporal en localhost, puerto 5173, con el motor Rust en memoria. El proceso se comparte entre pestañas. No uses información real. Detén el servidor para reiniciar el entorno.
 - `npm test` prueba operaciones y restauración en Rust. Con una vista temporal recién iniciada y Chromium de Playwright instalado, `npm run check:ui` recorre el flujo de recepción, caja, inventario, ventas, agenda, rutinas, mediciones, permisos deportivos y quiosco. Los datos de prueba están aislados de la base nativa. Para mantener el QR simulado visible durante un minuto, ejecuta `$env:POWERGYM_LONG="1"` en PowerShell antes de `npm run check:ui`.
-- `npm run desktop` compila la interfaz y el ejecutable en `src-tauri/target/release/powergym.exe`. La copia de la raíz corresponde a la fase 11. El binario no está firmado.
+- `npm run desktop` compila la interfaz y el ejecutable en `src-tauri/target/release/powergym.exe`. La copia de la raíz corresponde a la fase 12. El binario no está firmado.
 
 ## Alcance pendiente
 

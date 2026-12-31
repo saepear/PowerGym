@@ -22,6 +22,7 @@ La aplicación está diseñada para una sede, un equipo Windows y una base SQLit
 | Reportes | Ingresos por plan, asistencia, mapa de calor, inactividad, vencimientos, estimación de renovaciones y CSV | Ampliar períodos comparables y validar la estimación con histórico real. |
 | Usuarios y roles | Cuatro perfiles, permisos de acción por cuenta para recepción y entrenadores, cambio de contraseña, recuperación y restablecimiento administrativo | Los perfiles base son fijos. Las restricciones de acción mantienen la consulta del rol. |
 | Configuración | Aforo, plazos de avisos, temas, movimiento reducido, respaldos protegidos, verificación, rotación y restauración | Pendiente automatizar el destino externo y el traslado a otro equipo. |
+| Fidelización | Fase 12 con puntos, categorías, permanencia, referidos, canjes, vencimientos y compensaciones | Activar el programa y configurar el catálogo como administrador. Sin acreditación retroactiva. |
 | Comunicaciones | Fase 11 con nueve reglas, plantillas editables, permisos de contacto, horarios, bandeja, historial y adaptador WhatsApp Cloud API | Validar con credenciales y plantillas aprobadas. Sin webhooks de entrega ni servicio con la aplicación cerrada. |
 | Auditoría | Actor, fecha, acción, eventos de seguridad y comparación de cambios por registro | Los valores reservados se ocultan y los registros antiguos no tienen comparación retroactiva. |
 
@@ -32,7 +33,7 @@ La aplicación está diseñada para una sede, un equipo Windows y una base SQLit
 3. **Área comercial.** La fase 7 cubre ventas, devoluciones, lotes, proveedores, cálculo de utilidad y reversiones de caja. Los documentos actuales son comprobantes internos.
 4. **Administración.** La fase 9 incorpora recuperación de cuentas, permisos y auditoría detallada. Los respaldos nuevos están cifrados para el perfil de Windows. La base activa y las copias antiguas siguen sin cifrado de archivo.
 5. **Deporte.** La fase 8 cubre la agenda, las rutinas semanales, el historial de mediciones y la vinculación de cuentas a fichas deportivas.
-6. **Funciones avanzadas.** Funciona sin internet. Hay carnés QR, detección de inactividad, recordatorios internos, mapa de calor y estimación estadística agregada. Faltan fidelización con puntos, recompensas y referidos, y gestión multisucursal. Los avisos externos utilizan WhatsApp con revisión manual o integración de Meta. La huella y el torniquete requieren conocer el hardware. Para varios equipos simultáneos queda diseñar el servicio central con PostgreSQL y la sincronización local.
+6. **Funciones avanzadas.** Funciona sin internet. Hay carnés QR, detección de inactividad, recordatorios internos, mapa de calor y estimación estadística agregada. Hay fidelización con puntos, recompensas y referidos. Falta la gestión multisucursal. Los avisos externos utilizan WhatsApp con revisión manual o integración de Meta. La huella y el torniquete requieren conocer el hardware. Para varios equipos simultáneos queda diseñar el servicio central con PostgreSQL y la sincronización local.
 
 ## Antes del uso comercial
 

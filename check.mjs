@@ -39,6 +39,16 @@ try {
   }
   await page.waitForSelector("aside");
   await shot("dashboard");
+  await click("Fidelización");
+  await click("Configurar programa");
+  await page.locator('[name="enabled"]').check();
+  await shot("loyalty-settings");
+  await click("Guardar programa");
+  await click("Recompensas");
+  await click("Nueva recompensa");
+  await page.locator("[name=benefit]").selectOption("Días extra");
+  await submit({ name: "Semana de regalo", value: "7", cost: "2" });
+  await shot("rewards");
   await click("Caja");
   await click("Abrir caja");
   await submit({ opening: "100" });
@@ -296,6 +306,23 @@ try {
   )
     throw Error("Salida incorrecta");
   await page.evaluate(() => (window.present = false));
+  await click("Fidelización");
+  await shot("loyalty");
+  await click("Ver puntos");
+  await page
+    .locator(".club-balance strong")
+    .getByText("2 pts", { exact: true })
+    .waitFor();
+  await shot("wallet");
+  await click("Canjear");
+  await page.locator(".club-form input[type=checkbox]").check();
+  await click("Confirmar canje");
+  await page
+    .locator(".club-balance strong")
+    .getByText("0 pts", { exact: true })
+    .waitFor();
+  await page.getByText("Cupones para la próxima membresía").waitFor();
+  await page.keyboard.press("Escape");
   await click("Panel general");
   await page.setViewportSize({ width: 1024, height: 720 });
   await shot("end");
@@ -471,7 +498,7 @@ try {
   const modules = await page
     .locator("nav button")
     .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("aria-label")));
-  if (modules.length < 18) throw Error("Faltan módulos");
+  if (modules.length < 20) throw Error("Faltan módulos");
   for (const name of modules) {
     await page
       .locator("nav")

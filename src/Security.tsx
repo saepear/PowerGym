@@ -24,6 +24,7 @@ export const securityTitles: Row = {
 const permissions: Row = {
   member: "Editar miembros y carnés",
   subscribe: "Gestionar membresías y abonos",
+  loyalty: "Canjear puntos y registrar referidos",
   access: "Registrar entradas y salidas",
   shift: "Abrir y cerrar caja",
   movement: "Registrar movimientos de caja",
@@ -264,6 +265,7 @@ export function SecurityDialog({
             "sale",
             "refund",
             "stock",
+            "loyalty",
             "reserve",
           ]
         : ["routine", "class", "reserve"];

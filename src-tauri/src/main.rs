@@ -5,6 +5,7 @@ mod communications;
 mod gate;
 #[cfg(test)]
 mod gate_tests;
+mod loyalty;
 mod security;
 mod sports;
 #[cfg(test)]
@@ -138,6 +139,7 @@ CREATE TABLE IF NOT EXISTS installation(origin TEXT NOT NULL);
 INSERT INTO installation SELECT hex(randomblob(16)) WHERE NOT EXISTS(SELECT 1 FROM installation);
 CREATE TABLE IF NOT EXISTS media(member INTEGER,kind TEXT,body TEXT,PRIMARY KEY(member,kind)); CREATE UNIQUE INDEX IF NOT EXISTS usernames ON records(lower(json_extract(data,'$.name'))) WHERE kind='user';
 CREATE UNIQUE INDEX IF NOT EXISTS docs ON records(json_extract(data,'$.doc')) WHERE kind='member';
+CREATE TRIGGER IF NOT EXISTS immutable_points BEFORE UPDATE ON records WHEN old.kind IN ('points','referral') BEGIN SELECT RAISE(ABORT,'Historial protegido'); END;
 CREATE TRIGGER IF NOT EXISTS immutable BEFORE UPDATE ON records WHEN old.kind in ('audit','payment','access','stock') BEGIN SELECT RAISE(ABORT,'Historial protegido'); END;
 CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(ABORT,'Historial protegido'); END;").execute(&mut db).await.map_err(err)?;
         Ok(Self {
@@ -442,6 +444,12 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 changes.push((kind, value));
                 title = label;
             }
+            "program" | "reward" if admin => {
+                title = loyalty::manage(&r, op, &v, today, &mut changes)?;
+            }
+            "redeem" | "refer" if desk => {
+                title = loyalty::manage(&r, op, &v, today, &mut changes)?;
+            }
             "gate_settings" if admin => {
                 let mut current = rows(&r, "settings")
                     .next()
@@ -505,6 +513,9 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 need(&v, "name")?;
                 if id > 0 {
                     entry = find(&r, op, id)?.clone();
+                    if op == "promo" && n(&entry, "member") > 0 {
+                        return Err("El cupón de canje no es editable".into());
+                    }
                     entry["name"] = name.into();
                 }
                 let fields = match op {
@@ -643,7 +654,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                         start = day(s(a, "end"))?.succ_opt().ok_or("Fecha inválida")?;
                     }
                 }
-                let end = start + Days::new((n(p, "days") - 1) as u64);
+                let mut end = start + Days::new((n(p, "days") - 1) as u64);
                 let mut discount = num(&v, "discount", 0, n(p, "price"))?;
                 let mut promo: Option<V> = None;
                 if !s(&v, "promo").is_empty() {
@@ -657,6 +668,10 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                     {
                         return Err("La promoción ya no está disponible".into());
                     }
+                    if n(&found, "member") > 0 && found["member"] != mid {
+                        return Err("El cupón pertenece a otro miembro".into());
+                    }
+                    end = end + Days::new(n(&found, "extra") as u64);
                     let promo_discount = if s(&found, "discount_kind") == "Porcentaje" {
                         n(p, "price") * n(&found, "discount_value") / 100
                     } else {
@@ -954,12 +969,17 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
             _ => return Err("Operación no permitida".into()),
         }
 
+        loyalty::accrue(&r, op, today, &mut changes);
         let mut journal = vec![];
         let mut target = 0;
         if !title.is_empty() {
             changes.push(("audit",json!({"name":title,"actor":if setup{name}else{s(&me,"name")},"op":op,"member":mid})))
         }
         for (kind, mut item) in changes {
+            if kind == "points" {
+                item["source"] = target.into();
+                item["actor"] = me["name"].clone();
+            }
             if kind == "audit" {
                 item["target"] = target.into();
                 item["changes"] = json!(journal);
@@ -1084,6 +1104,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
         }
         commerce::prepare(&mut r, &t);
         let finance = admin.then(|| commerce::finance(&r, &t[..7]));
+        let loyalty = desk.then(|| loyalty::overview(&r, today));
         let comm = admin.then(|| communications::info(&r, self.dir.is_some()));
         let forecast = admin.then(|| renewals(&r, today));
         sports::attendance(&mut r);
@@ -1092,7 +1113,9 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
         for mut a in r {
             let k = s(&a, "kind").to_owned();
             match k.as_str() {
-                "comm_rule" => continue,
+                "program" | "comm_rule" => continue,
+                "points" | "referral" | "reward" if !desk => continue,
+                "promo" if !desk && n(&a, "member") > 0 => continue,
                 "message" if !admin => continue,
                 "contact" if !desk => continue,
                 "user" | "audit" | "machine" | "service" if !admin => continue,
@@ -1136,7 +1159,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
             }
         }
         Ok(
-            json!({"user":user,"comm":comm,"gate":gate,"data":data,"result":result,"today":t,"target":target,"forecast":forecast,"finance":finance,"backups":admin.then(||backups::summary(&self.dir,&self.backup_warning))}),
+            json!({"user":user,"loyalty":loyalty,"comm":comm,"gate":gate,"data":data,"result":result,"today":t,"target":target,"forecast":forecast,"finance":finance,"backups":admin.then(||backups::summary(&self.dir,&self.backup_warning))}),
         )
     }
 }

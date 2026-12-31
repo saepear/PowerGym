@@ -1,3 +1,4 @@
+import { Loyalty, Wallet, LoyaltyForm } from "./Loyalty";
 import { Communications, Contact, Rule, Message } from "./Communications";
 import { useReader } from "./scanner";
 import {
@@ -70,6 +71,7 @@ const pages: Record<string, [string, I.LucideIcon, string]> = {
   home: ["Panel general", I.LayoutDashboard, "General"],
   member: ["Miembros", I.Users, "General"],
   plan: ["Membresías", I.CreditCard, "General"],
+  loyalty: ["Fidelización", I.Award, "General"],
   promo: ["Promociones", I.BadgePercent, "General"],
   access: ["Control de acceso", I.ScanLine, "General"],
   shift: ["Caja", I.Wallet, "Operaciones"],
@@ -107,6 +109,11 @@ const labels: Row = {
   family_members: "Documentos de familiares separados por coma",
   promo: "Código promocional",
   benefits: "Beneficios",
+  points: "Puntos",
+  person: "Miembro",
+  level: "Categoría",
+  movement: "Puntos",
+  sponsor: "Referente",
   member: "Miembro",
   plan: "Plan",
   discount: "Descuento ($)",
@@ -827,7 +834,7 @@ function App() {
             ? user.physical
             : admin ||
               (desk
-                ? "home member plan access shift sale product class"
+                ? "home member plan loyalty access shift sale product class"
                 : "member routine class trainer"
               )
                 .split(" ")
@@ -989,6 +996,8 @@ function App() {
         );
       else if (op === "issue_qr" || op === "revoke_qr")
         show("card", { id: v.member });
+      else if (op === "redeem" || op === "refer")
+        show("wallet", { id: v.member });
       else if (op === "message" && v.status === "Preparado") {
         const a = res.data.message.find((m: Row) => m.id === v.id);
         if (!native && a?.status === "Preparado")
@@ -1536,6 +1545,18 @@ function App() {
       </div>
     );
   }
+  const club = {
+    data: snap.loyalty,
+    list,
+    show,
+    admin,
+    write: can(user, "loyalty"),
+    table: (
+      rows: Row[],
+      cols: string,
+      actions?: (x: Row) => React.ReactNode,
+    ) => <Table key={cols} {...{ rows, cols, actions }} />,
+  };
   function content() {
     const edit = (x: Row) => btn(page, "Editar", x);
     const table = (rows: Row[], cols: string, actions?: any) => (
@@ -1620,9 +1641,11 @@ function App() {
             )}
           </>
         );
+      case "loyalty":
+        return desk ? <Loyalty {...club} /> : null;
       case "promo":
         return table(
-          list("promo"),
+          list("promo").filter((x) => !x.member),
           "name code discount_kind discount_value max uses expires",
           edit,
         );
@@ -2237,7 +2260,7 @@ function App() {
         );
     const sections = [
       "Resumen",
-      ...(desk ? ["Pagos", "Asistencia"] : []),
+      ...(desk ? ["Pagos", "Asistencia", "Fidelización"] : []),
       ...(sport ? ["Rutinas"] : []),
       ...(user.physical ? ["Progreso"] : []),
     ];
@@ -2414,6 +2437,7 @@ function App() {
             )}
           </>
         )}
+        {desk && tab === "Fidelización" && <Wallet p={club} member={m.id} />}
         {desk && tab === "Pagos" && (
           <Table compact rows={own("payment")} cols="at name amount method" />
         )}
@@ -2448,6 +2472,18 @@ function App() {
     );
   }
   function dialog() {
+    if (modal === "wallet") return <Wallet p={club} member={item.id} />;
+    if (["program", "reward", "redeem", "refer"].includes(modal))
+      return (
+        <LoyaltyForm
+          key={modal}
+          p={club}
+          op={modal}
+          item={item}
+          run={run}
+          busy={busy}
+        />
+      );
     if (modal === "contact")
       return (
         <Contact
@@ -2770,6 +2806,11 @@ function App() {
   }
   const ModalIcon = modalIcons[modal] || pages[page][1];
   const title: Row = {
+    wallet: "Puntos del miembro",
+    program: "Configurar programa",
+    reward: "Recompensa",
+    redeem: "Confirmar recompensa",
+    refer: "Vincular referido",
     contact: "Preferencias de contacto",
     comm_rule: "Editar automatización",
     message: "Detalle de comunicación",

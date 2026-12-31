@@ -407,6 +407,7 @@ export function GuidedForm({
       if (
         code &&
         (!promo ||
+          (promo.member && promo.member !== Number(values.member)) ||
           (promo.expires && promo.expires < today) ||
           (promo.max > 0 && promo.uses >= promo.max))
       )
@@ -422,6 +423,8 @@ export function GuidedForm({
       add(plan.name, money(plan.price));
       add("Total con descuentos", money(total));
       add("Saldo pendiente", money(Math.max(0, total - values.paid)));
+      if (promo?.extra && !warning)
+        note = "El cupón añade " + promo.extra + " días a la vigencia. " + note;
       if (values.paid > total)
         warning = "El pago supera el total de la membresía.";
       if (family)
