@@ -22,11 +22,14 @@ export function useReader(
   cfg: Row,
   visible: boolean,
   onCode: (code: string) => void,
+  waiting = false,
 ) {
   const [manual, change] = useState<boolean | null>(null);
   const [error, fail] = useState("");
   const [stream, send] = useState<MediaStream | null>(null);
   const [attempt, retry] = useState(0);
+  const suspended = useRef(waiting);
+  suspended.current = waiting;
   const live = useRef(onCode);
   live.current = onCode;
   useEffect(() => {
@@ -132,7 +135,7 @@ export function useReader(
             return;
           }
           empty = 0;
-          if (held.has(code)) return;
+          if (held.has(code) || suspended.current) return;
           held.clear();
           held.add(code);
           live.current(code);

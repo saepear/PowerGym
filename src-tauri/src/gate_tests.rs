@@ -250,3 +250,138 @@ async fn kiosk_privacy_and_access_permissions() {
     assert!(g.run("access", json!({"doc":"000"})).await.is_err());
     assert!(g.run("gate_settings", gate::config(&[])).await.is_err());
 }
+
+#[test]
+fn smart_threshold_and_fixed_modes() {
+    let mut r = sample();
+    let mut c = gate::config(&[]);
+    let start = instant("2026-01-12 09:00:00");
+    scan(&mut r, &c, "1", start);
+    let check = |secs, config: &V| {
+        let mut changes = vec![];
+        let a = gate::record(
+            &r,
+            &json!({"doc":"R1"}),
+            start + Duration::seconds(secs),
+            config,
+            true,
+            &mut changes,
+        )
+        .unwrap();
+        assert!(changes.is_empty());
+        a["status"].clone()
+    };
+    assert_eq!(check(7199, &c), "Salida");
+    assert_eq!(check(7200, &c), "Confirmar");
+    c["ask_minutes"] = 90.into();
+    assert_eq!(check(5400, &c), "Confirmar");
+    c["mode"] = "Solo entradas".into();
+    assert_eq!(check(9000, &c), "Denegado");
+    c["mode"] = "Solo salidas".into();
+    assert_eq!(check(9000, &c), "Salida");
+    c["ask_minutes"] = 0.into();
+    assert!(gate::validate(&c).is_err());
+}
+
+#[tokio::test]
+async fn confirmed_reentry_at_capacity_timeout_and_replay() {
+    let mut g = Gym::open(None).await.unwrap();
+    g.run(
+        "setup",
+        json!({"name":"Admin","password":"sample-only","capacity":1}),
+    )
+    .await
+    .unwrap();
+    let member = g
+        .run("member", json!({"name":"Prueba","doc":"123"}))
+        .await
+        .unwrap()["target"]
+        .clone();
+    let plan = g
+        .run("plan", json!({"name":"P","days":30,"price":100,"limit":1}))
+        .await
+        .unwrap()["target"]
+        .clone();
+    g.run(
+        "subscribe",
+        json!({"member":member,"plan":plan,"paid":0,"discount":0}),
+    )
+    .await
+    .unwrap();
+    let mut c = gate::config(&[]);
+    c["allDay"] = true.into();
+    g.run("gate_settings", c).await.unwrap();
+    let seed = |hours: i64| json!({"at":(Local::now()-Duration::hours(hours)).format("%Y-%m-%d %H:%M:%S").to_string(),"member":member,"name":"Prueba","status":"Entrada"});
+    sqlx::query("INSERT INTO records(kind,data) VALUES('access',?)")
+        .bind(seed(3).to_string())
+        .execute(&mut g.db)
+        .await
+        .unwrap();
+    let ask = json!({"doc":"123"});
+    let first = g.run("access", ask.clone()).await.unwrap();
+    assert_eq!(first["result"]["status"], "Confirmar");
+    assert_eq!(first["data"]["access"].as_array().unwrap().len(), 1);
+    let answer = |a: &V, choice: &str| json!({"ticket":a["result"]["ticket"],"choice":choice});
+    g.pending_gate.as_mut().unwrap().issued -= std::time::Duration::from_secs(11);
+    assert!(g.run("access", answer(&first, "Salida")).await.is_err());
+    let second = g.run("access", ask.clone()).await.unwrap();
+    g.run("access", answer(&second, "Cancelar")).await.unwrap();
+    assert!(g.run("access", answer(&second, "Entrada")).await.is_err());
+    let third = g.run("access", ask.clone()).await.unwrap();
+    assert_eq!(third["data"]["access"].as_array().unwrap().len(), 1);
+    assert_eq!(third["data"]["sub"][0]["used"], 0);
+    let response = answer(&third, "Entrada");
+    let entered = g.run("access", response.clone()).await.unwrap();
+    assert_eq!(entered["result"]["status"], "Entrada");
+    assert_eq!(entered["data"]["access"][1]["source"], "Salida olvidada");
+    assert!(entered["data"]["access"][1]["minutes"].is_null());
+    assert_eq!(entered["data"]["member"][0]["inside"], true);
+    assert_eq!(entered["data"]["sub"][0]["used"], 1);
+    assert!(g.run("access", response).await.is_err());
+    assert_eq!(
+        g.run("access", ask).await.unwrap()["result"]["status"],
+        "Ignorado"
+    );
+}
+
+#[test]
+fn stale_or_exhausted_visit_confirmation() {
+    let mut r = sample();
+    let c = gate::config(&[]);
+    let start = instant("2026-01-12 09:00:00");
+    scan(&mut r, &c, "1", start);
+    r[0]["id"] = 500.into();
+    let now = start + Duration::hours(3);
+    let me = json!({"role":"Quiosco","id":10});
+    let mut pending = None;
+    let mut changes = vec![];
+    let prompt = gate::handle(
+        &r,
+        &json!({"doc":"1"}),
+        now,
+        &c,
+        &me,
+        &mut pending,
+        &mut changes,
+    )
+    .unwrap();
+    let answer = json!({"ticket":prompt["ticket"],"choice":"Entrada"});
+    r[0]["id"] = 501.into();
+    assert!(gate::handle(&r, &answer, now, &c, &me, &mut pending, &mut changes).is_err());
+    assert!(changes.is_empty());
+    let prompt = gate::handle(
+        &r,
+        &json!({"doc":"1"}),
+        now,
+        &c,
+        &me,
+        &mut pending,
+        &mut changes,
+    )
+    .unwrap();
+    let answer = json!({"ticket":prompt["ticket"],"choice":"Entrada"});
+    let denied = gate::handle(&r, &answer, now, &c, &me, &mut pending, &mut changes).unwrap();
+    assert_eq!(denied["reason"], "Sin visitas disponibles");
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].1["source"], "Salida olvidada");
+}

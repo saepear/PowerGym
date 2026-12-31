@@ -204,7 +204,12 @@ try {
   await click("Control de acceso");
   await click("Configurar");
   await shot("gate-settings");
-  await submit({ delay: "4" });
+  if ((await page.locator("[name=ask_minutes]").inputValue()) !== "120")
+    throw Error("Plazo inicial incorrecto");
+  await submit({
+    delay: "4",
+    ask_minutes: process.env.POWERGYM_LONG ? "1" : "120",
+  });
   await page.locator(".scan input").fill(old);
   await click("Registrar");
   await page.waitForSelector("text=Acceso denegado");
@@ -229,6 +234,17 @@ try {
   await page.evaluate(() => (window.present = false));
   await page.waitForTimeout(1700);
   await page.evaluate(() => (window.present = true));
+  if (process.env.POWERGYM_LONG) {
+    const question = page.locator(".gate-question");
+    await question.waitFor();
+    await shot("gate-confirm");
+    await question.waitFor({ state: "detached", timeout: 12500 });
+    if ((await page.locator("td[data-field=status]").count()) !== 2)
+      throw Error("La espera alteró el historial");
+    await page.locator(".scan input").fill("111");
+    await click("Registrar");
+    await question.getByRole("button", { name: /Salida Terminé/ }).click();
+  }
   await page.waitForSelector(".gate-result.blue");
   await shot("gate-out");
   if (

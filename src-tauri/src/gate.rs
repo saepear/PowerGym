@@ -3,7 +3,7 @@ use chrono::{Duration, NaiveDateTime, NaiveTime};
 use std::collections::HashMap;
 
 pub fn config(r: &[V]) -> V {
-    let mut c = json!({"start":true,"background":true,"device":"","mode":"Automático","delay":30,"retry":true,"sounds":true,"volume":70,"alerts":true,"photo":true,"days":true,"warn":3,"cleanup":true,"allDay":false,"close":"22:00","grace":30,"hours":6,"confirm":true});
+    let mut c = json!({"start":true,"background":true,"device":"","mode":"Automático","delay":30,"ask_minutes":120,"retry":true,"sounds":true,"volume":70,"alerts":true,"photo":true,"days":true,"warn":3,"cleanup":true,"allDay":false,"close":"22:00","grace":30,"hours":6,"confirm":true});
     if let Some(saved) = rows(r, "settings")
         .next()
         .and_then(|g| g["gate"].as_object())
@@ -25,6 +25,7 @@ pub fn validate(c: &V) -> Result<V> {
     }
     for (k, min, max) in [
         ("delay", 1, 600),
+        ("ask_minutes", 1, 2880),
         ("volume", 0, 100),
         ("warn", 0, 365),
         ("grace", 0, 360),
@@ -117,6 +118,61 @@ pub async fn sweep(
     Ok(())
 }
 
+const EXPIRED: &str = "La confirmación ya no es válida. Vuelve a presentar el carné.";
+pub struct Pending {
+    ticket: String,
+    pub issued: std::time::Instant,
+    uid: i64,
+    entry: i64,
+    scan: V,
+}
+
+pub fn handle(
+    r: &[V],
+    v: &V,
+    now: NaiveDateTime,
+    c: &V,
+    me: &V,
+    pending: &mut Option<Pending>,
+    changes: &mut Vec<(&str, V)>,
+) -> Result<V> {
+    let uid = n(me, "id");
+    let desk = me["role"] != "Quiosco";
+    if v.get("ticket").is_some() || v.get("choice").is_some() {
+        let ticket = need(v, "ticket")?;
+        let action = need(v, "choice")?;
+        if !matches!(action, "Entrada" | "Salida" | "Cancelar")
+            || !pending
+                .as_ref()
+                .is_some_and(|p| p.uid == uid && p.ticket == ticket)
+        {
+            return Err(EXPIRED.into());
+        }
+        let p = pending.take().unwrap();
+        if action == "Cancelar" {
+            return Ok(json!({"status":"Ignorado"}));
+        }
+        if p.issued.elapsed().as_secs() >= 10 {
+            return Err(EXPIRED.into());
+        }
+        return evaluate(r, &p.scan, now, c, desk, changes, Some((p.entry, action)));
+    }
+    let mut event = record(r, v, now, c, desk, changes)?;
+    if event["status"] == "Confirmar" {
+        let ticket = security::token();
+        *pending = Some(Pending {
+            ticket: ticket.clone(),
+            issued: std::time::Instant::now(),
+            uid,
+            entry: n(&event, "entry"),
+            scan: v.clone(),
+        });
+        event.as_object_mut().unwrap().remove("entry");
+        event["ticket"] = ticket.into();
+    }
+    Ok(event)
+}
+
 pub fn record(
     r: &[V],
     v: &V,
@@ -124,6 +180,18 @@ pub fn record(
     c: &V,
     desk: bool,
     changes: &mut Vec<(&str, V)>,
+) -> Result<V> {
+    evaluate(r, v, now, c, desk, changes, None)
+}
+
+fn evaluate(
+    r: &[V],
+    v: &V,
+    now: NaiveDateTime,
+    c: &V,
+    desk: bool,
+    changes: &mut Vec<(&str, V)>,
+    choice: Option<(i64, &str)>,
 ) -> Result<V> {
     let doc = need(v, "doc")?;
     let correction = !v["direction"].is_null();
@@ -155,6 +223,9 @@ pub fn record(
         }
     });
     let Some(m) = person else {
+        if choice.is_some() {
+            return Err(EXPIRED.into());
+        }
         return Ok(
             json!({"member":0,"name":"Sin identificar","status":"Denegado","reason":"Documento o código no reconocido","source":source}),
         );
@@ -177,7 +248,35 @@ pub fn record(
         event["reason"] = "Movimiento ya registrado".into();
         return Ok(event);
     }
-    let exit = if correction {
+    let mut reentry = false;
+    if !correction && c["mode"] == "Automático" && inside {
+        let entry = prev.unwrap();
+        if let Some(start) = stamp(entry) {
+            let minutes = (now - start).num_minutes();
+            if minutes >= n(c, "ask_minutes") {
+                if let Some((expected, answer)) = choice {
+                    if n(entry, "id") != expected {
+                        return Err(EXPIRED.into());
+                    }
+                    reentry = answer == "Entrada";
+                    event["source"] = "Confirmación".into();
+                    if reentry {
+                        changes.push(("access",json!({"member":mid,"name":m["name"],"entry":entry["id"],"status":"Salida","source":"Salida olvidada","reason":"Cierre por reingreso confirmado"})));
+                    }
+                } else {
+                    return Ok(
+                        json!({"member":mid,"name":m["name"],"status":"Confirmar","entry":entry["id"],"since":s(entry,"at"),"minutes":minutes}),
+                    );
+                }
+            }
+        }
+    }
+    if choice.is_some() && event["source"] != "Confirmación" {
+        return Err(EXPIRED.into());
+    }
+    let exit = if reentry {
+        false
+    } else if correction {
         v["direction"] == "Salida"
     } else {
         match s(c, "mode") {
@@ -197,10 +296,11 @@ pub fn record(
         }
     } else if exit {
         event["reason"] = "Sin entrada previa".into();
-    } else if inside {
+    } else if inside && !reentry {
         event["reason"] = "El miembro ya está dentro".into();
     } else if let Some(a) = rows(r, "sub").find(|a| subscription_belongs(a, mid) && valid(a, &t)) {
-        let count = last.values().filter(|a| a["status"] == "Entrada").count();
+        let count =
+            last.values().filter(|a| a["status"] == "Entrada").count() - usize::from(reentry);
         if count >= n(rows(r, "settings").next().unwrap(), "capacity") as usize {
             event["reason"] = "Aforo completo".into();
         } else {

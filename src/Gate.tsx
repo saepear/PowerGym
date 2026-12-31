@@ -5,6 +5,73 @@ import { Preview, type Reader } from "./scanner";
 type Row = Record<string, any>;
 type Run = (op: string, v: Row) => void;
 
+export function GateQuestion({
+  prompt,
+  answer,
+}: {
+  prompt: Row;
+  answer: (choice?: string) => void;
+}) {
+  const [seconds, setSeconds] = useState(10);
+  const finish = useRef(answer);
+  finish.current = answer;
+  useEffect(() => {
+    const update = () => {
+      const left = Math.ceil((prompt.deadline - performance.now()) / 1000);
+      if (left <= 0) finish.current();
+      else setSeconds(left);
+    };
+    update();
+    const tick = window.setInterval(update, 100);
+    return () => window.clearInterval(tick);
+  }, [prompt]);
+  const date = new Date(prompt.since.replace(" ", "T"));
+  return (
+    <section
+      className="gate-question"
+      role="region"
+      aria-label="Confirmar acceso"
+    >
+      <div className="row">
+        <b>Hola, {prompt.name}</b>
+        <button
+          type="button"
+          className="text"
+          aria-label="Cancelar registro"
+          onClick={() => answer()}
+        >
+          <I.X />
+        </button>
+      </div>
+      <h2>¿Qué deseas registrar?</h2>
+      <p>
+        Entrada anterior ·{" "}
+        {date.toLocaleString("es-CO", {
+          day: "numeric",
+          month: "short",
+          hour: "numeric",
+          minute: "2-digit",
+        })}{" "}
+        · Hace {Math.floor(prompt.minutes / 60)} h {prompt.minutes % 60} min
+      </p>
+      <div className="gate-options">
+        <button type="button" onClick={() => answer("Entrada")}>
+          <I.LogIn />
+          <strong>Entrada</strong>
+          <small>Volví y olvidé marcar la salida</small>
+        </button>
+        <button type="button" onClick={() => answer("Salida")}>
+          <I.LogOut />
+          <strong>Salida</strong>
+          <small>Terminé mi entrenamiento</small>
+        </button>
+      </div>
+      <small>Se cancela en {seconds} s sin registrar cambios.</small>
+      <progress value={seconds} max={10} />
+    </section>
+  );
+}
+
 export function feedback(a: Row, c: Row) {
   const ignored = a.status === "Ignorado",
     denied = a.status === "Denegado",
@@ -103,6 +170,9 @@ export function GateResult({
             {!denied && !skip && (exit ? "Hasta pronto, " : "Bienvenido, ")}
             {a.name}
           </b>
+          {a.forgotten && (
+            <small>Visita anterior cerrada por salida olvidada</small>
+          )}
           <p>
             {exit && a.minutes != null
               ? "Tiempo en el gimnasio · " +
@@ -191,6 +261,7 @@ function Clock() {
 }
 
 export function Station({
+  question,
   cfg,
   reader,
   kiosk,
@@ -206,6 +277,7 @@ export function Station({
   today,
 }: {
   cfg: Row;
+  question: React.ReactNode;
   reader: Reader;
   kiosk: boolean;
   event?: Row;
@@ -221,8 +293,8 @@ export function Station({
 }) {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (!modal) input.current?.focus({ preventScroll: true });
-  }, [modal]);
+    if (!modal && !question) input.current?.focus({ preventScroll: true });
+  }, [modal, !!question]);
   const daily = records.filter((a) => a.at.startsWith(today));
   const stats = [
     ["Dentro ahora", count + " / " + capacity, I.Users],
@@ -286,15 +358,18 @@ export function Station({
         </div>
         <div className="gate-pair">
           <Preview reader={reader} />
-          <GateResult
-            key={event?.status || "idle"}
-            event={event}
-            cfg={cfg}
-            profile={kiosk ? undefined : profile}
-          />
+          {question || (
+            <GateResult
+              key={event?.status || "idle"}
+              event={event}
+              cfg={cfg}
+              profile={kiosk ? undefined : profile}
+            />
+          )}
         </div>
         <form
           className="tools"
+          inert={!!question}
           onSubmit={(e) => {
             e.preventDefault();
             const el = input.current!;
@@ -435,6 +510,25 @@ export function GateForm({
         {toggle("background", "Leer desde otros módulos")}
         {toggle("retry", "Reconectar automáticamente")}
         {toggle("confirm", "Confirmar correcciones manuales")}
+        {c.mode === "Automático" && (
+          <>
+            {number(
+              "ask_minutes",
+              "Pedir confirmación después de (minutos)",
+              1,
+              2880,
+            )}
+            <small>
+              {c.cleanup && c.ask_minutes >= c.hours * 60
+                ? "El cierre automático ocurrirá antes de la pregunta. Reduce el plazo para poder confirmar."
+                : "A partir de " +
+                  Math.floor(c.ask_minutes / 60) +
+                  " h " +
+                  (c.ask_minutes % 60) +
+                  " min se preguntará si la persona entra o sale. Tiene 10 segundos para responder."}
+            </small>
+          </>
+        )}
         {number("delay", "Bloquear repeticiones (segundos)", 1, 600)}
         <small>
           El bloqueo se aplica por persona. El resto de los miembros puede

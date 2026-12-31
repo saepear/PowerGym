@@ -23,6 +23,18 @@ Versión piloto para un equipo con WebView2. Los montos se registran en pesos co
 6. Revisa los horarios antes de operar. De forma predeterminada las visitas se cierran al primer límite entre seis horas y las 22:00 con 30 minutos de tolerancia. Para gimnasios de 24 horas activa la opción correspondiente. El sistema revisa pendientes al iniciar sesión, en cada lectura y en la actualización periódica. Los cierres automáticos muestran su hora calculada y se distinguen de las salidas presenciales. No tienen tiempo de entrenamiento medido.
 7. La cuenta **Quiosco** abre el autoservicio en pantalla completa en Windows. Para salir desde la aplicación se requiere la contraseña del quiosco. No se bloquean los controles del sistema operativo.
 
+### Confirmación inteligente de acceso
+
+En **Configuración → Control de acceso → Configurar lector**, selecciona **Automático** y ajusta **Pedir confirmación después de (minutos)**. Las instalaciones existentes comienzan con 120 minutos. El plazo se mide desde la última entrada abierta. Si quieres que la pregunta aparezca antes del cierre automático, elige un plazo menor que la duración máxima de la visita.
+
+Antes de ese plazo, el siguiente escaneo válido registra una salida. A partir del plazo, el lector espera hasta 10 segundos para confirmar el movimiento. La cámara permanece encendida. Retira el QR antes de volver a presentarlo.
+
+- **Entrada** confirma que se olvidó marcar la salida. Se cierra la visita anterior sin asignarle una duración medida. PowerGym vuelve a validar aforo, vigencia y saldo de visitas. Si se deniega el reingreso, la salida olvidada queda registrada y no se consume otra visita.
+- **Salida** finaliza la visita actual y calcula la duración del entrenamiento.
+- **Cancelar** o dejar transcurrir los 10 segundos conserva la visita abierta y el saldo. Cada respuesta se valida una sola vez para esa visita y sesión.
+
+Las correcciones manuales, los lectores de una sola dirección y los cierres automáticos conservan sus propias reglas.
+
 ## Fase 10 · Navegación y formularios
 
 - Usa **Ctrl + K** para buscar un módulo o miembro por nombre, documento o teléfono. Selecciona con las flechas y pulsa Enter.

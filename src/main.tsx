@@ -6,6 +6,7 @@ import {
   ReaderBadge,
   GateResult,
   GateForm,
+  GateQuestion,
 } from "./Gate";
 import {
   normalize,
@@ -731,13 +732,30 @@ function App() {
   const kiosk = user.role === "Quiosco",
     cfg = snap.gate || {};
   const readable = (desk || kiosk) && can(user, "access");
+  const [prompt, setPrompt] = useState<Row>();
+  const pending = useRef<Row | undefined>(undefined);
+  function answer(choice?: string) {
+    const p = pending.current;
+    if (!p) return;
+    pending.current = undefined;
+    setPrompt(undefined);
+    if (choice && performance.now() < p.deadline)
+      run("access", { ticket: p.ticket, choice });
+    else run("access", { ticket: p.ticket, choice: "Cancelar" });
+  }
+  const question = prompt ? (
+    <GateQuestion prompt={prompt} answer={answer} />
+  ) : null;
   const reader = useReader(
     readable ? user.id : 0,
     cfg,
     page === "access",
     (doc) => run("access", { doc, camera: true }),
+    !!prompt,
   );
   useEffect(() => {
+    pending.current = undefined;
+    setPrompt(undefined);
     publish(undefined);
     window.clearTimeout(timer.current);
   }, [user.id]);
@@ -890,6 +908,8 @@ function App() {
         }
         return;
       }
+      if (op === "access" && pending.current && !v.ticket && !v.direction)
+        return;
       await processRequest(op, v, background);
     });
     return queue.current;
@@ -913,7 +933,22 @@ function App() {
         show("secret", { token: res.result });
         res.result = null;
       }
+      if (op === "gate_settings") {
+        pending.current = undefined;
+        setPrompt(undefined);
+      }
       if (op === "access" && res.user) {
+        if (res.result.status === "Confirmar") {
+          publish(undefined);
+          pending.current = {
+            ...res.result,
+            deadline: performance.now() + 10000,
+          };
+          setPrompt(pending.current);
+          set({ ...res, result: null });
+          return;
+        }
+        if (v.choice === "Cancelar") return;
         if (v.direction && res.result.status === "Denegado") {
           set(res);
           E(res.result.reason);
@@ -1000,6 +1035,7 @@ function App() {
         }
       }
     } catch (e) {
+      if (v.choice === "Cancelar") return;
       if (op === "access" && !v.direction)
         announce({
           status: "Denegado",
@@ -1585,6 +1621,7 @@ function App() {
           <>
             {readable ? (
               <Station
+                question={modal ? null : question}
                 cfg={cfg}
                 reader={reader}
                 event={event}
@@ -2162,8 +2199,11 @@ function App() {
                   Control de acceso
                 </h2>
                 <small>
-                  {cfg.mode} · Protección de {cfg.delay} s por persona · Cierre
-                  automático {cfg.cleanup ? "activado" : "desactivado"}
+                  {cfg.mode}{" "}
+                  {cfg.mode === "Automático" &&
+                    "· Confirmación a los " + cfg.ask_minutes + " min"}{" "}
+                  · Protección de {cfg.delay} s por persona · Cierre automático{" "}
+                  {cfg.cleanup ? "activado" : "desactivado"}
                 </small>
               </div>
               <button className="btn" onClick={() => show("gate")}>
@@ -3083,12 +3123,14 @@ function App() {
                     </button>
                   </div>
                 )}
+                {question}
                 <div className="dialog-body" inert={discard}>
                   {dialog()}
                 </div>
                 {!forms[modal] && error && <p className="error">{error}</p>}
               </Dialog.Content>
             </Dialog.Root>
+            {page !== "access" && !modal && question}
             {event && cfg.alerts && !kiosk && (page !== "access" || modal) && (
               <div className={"gate-notice" + (modal ? " compact-gate" : "")}>
                 <GateResult event={event} cfg={cfg} />

@@ -387,3 +387,105 @@
     display: none;
   }
 }
+.gate-question {
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--green) 40%, var(--line));
+  border-radius: 14px;
+  background: var(--panel);
+  padding: 16px;
+  display: flex;
+  justify-content: center;
+  flex-direction: column;
+  gap: 8px;
+}
+.gate-question .row {
+  color: var(--green);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.gate-question .row button {
+  padding: 4px;
+}
+.gate-question h2 {
+  font-size: 20px;
+  letter-spacing: -0.03em;
+}
+.gate-question p,
+.gate-question small {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.gate-question progress {
+  width: 100%;
+  height: 4px;
+  accent-color: var(--green);
+}
+.gate-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-block: 4px;
+}
+.gate-options button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 5px;
+  padding: 12px 8px;
+  color: var(--green);
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, currentColor 35%, var(--line));
+  background: color-mix(in srgb, currentColor 8%, var(--panel));
+}
+.gate-options button:last-child {
+  color: #78bfff;
+}
+.light .gate-options button:last-child {
+  color: #1559a9;
+}
+.gate-options button:hover,
+.gate-options button:focus-visible {
+  border-color: currentColor;
+  background: color-mix(in srgb, currentColor 15%, var(--panel));
+}
+.gate-options strong {
+  font-size: 18px;
+}
+.gate-options small {
+  color: var(--text);
+}
+.workspace > .gate-question {
+  position: fixed;
+  top: 78px;
+  right: 22px;
+  width: 420px;
+  z-index: 10;
+  box-shadow: 0 12px 40px #0004;
+}
+.modal .gate-question {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  margin: 12px;
+  box-shadow: 0 8px 24px #0004;
+}
+.gate-pair:has(.gate-question) .viewfinder {
+  height: auto;
+  min-height: 240px;
+  align-self: stretch;
+}
+.kiosk .gate-question {
+  gap: 14px;
+  padding: 22px;
+}
+.kiosk .gate-options button {
+  min-height: 120px;
+}
+.kiosk .gate-options strong {
+  font-size: 22px;
+}
+.scan .tools[inert] {
+  opacity: 0.5;
+}

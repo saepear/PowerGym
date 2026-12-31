@@ -119,6 +119,7 @@ struct Gym {
     user: i64,
     dir: Option<PathBuf>,
     backup_warning: String,
+    pending_gate: Option<gate::Pending>,
 }
 impl Gym {
     async fn open(dir: Option<PathBuf>) -> Result<Self> {
@@ -143,9 +144,18 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
             user: 0,
             dir,
             backup_warning: String::new(),
+            pending_gate: None,
         })
     }
     async fn run(&mut self, op: &str, v: V) -> Result<V> {
+        if matches!(op, "login" | "logout" | "restore" | "gate_settings")
+            || self
+                .pending_gate
+                .as_ref()
+                .is_some_and(|p| p.issued.elapsed().as_secs() >= 10)
+        {
+            self.pending_gate = None;
+        }
         let result = self.operation(op, v).await;
         if let Err(message) = &result {
             if op == "backup" {
@@ -740,14 +750,28 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 changes.insert(0, ("sub", a));
             }
             "access" if desk || role == "Quiosco" => {
-                result = gate::record(&r, &v, now.naive_local(), &gate_cfg, desk, &mut changes)?;
-                if result["status"] != "Ignorado" {
+                result = gate::handle(
+                    &r,
+                    &v,
+                    now.naive_local(),
+                    &gate_cfg,
+                    &me,
+                    &mut self.pending_gate,
+                    &mut changes,
+                )?;
+                if !matches!(s(&result, "status"), "Ignorado" | "Confirmar") {
+                    if changes.iter().any(|(kind, _)| *kind == "access") {
+                        result["forgotten"] = true.into();
+                    }
                     title = format!(
                         "{} · {} · {}",
                         s(&result, "status"),
                         s(&result, "name"),
                         s(&result, "source")
                     );
+                    if result["forgotten"] == true {
+                        title = format!("Salida olvidada · {title}")
+                    }
                     changes.push(("access", result.clone()));
                     if desk && gate_cfg["photo"] == true && n(&result, "member") > 0 {
                         result["photo"] = sqlx::query_scalar::<_, String>(
