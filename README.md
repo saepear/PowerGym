@@ -2,6 +2,20 @@
 
 Versión piloto para Windows con WebView2. Admite uso local y varias sucursales con servidor central. Los montos se registran en pesos colombianos enteros. La fecha y hora de operación corresponden al equipo local o al servidor de la red.
 
+## Fase 14 · Rendimiento y escalabilidad
+
+Actualiza la central y los clientes juntos. Antes del cambio conserva una copia verificada. La primera apertura crea índices de SQLite, lo que puede tardar más en instalaciones grandes. No es necesario volver a importar las sedes.
+
+- Auditoría, movimientos de acceso y asistencia individual solicitan solo la página visible. La búsqueda, los filtros y el orden abarcan todos los resultados. La exportación CSV procesa bloques de hasta 500 filas y fija el último identificador al iniciar la descarga.
+- El panel recibe los diez accesos más recientes. La ocupación se calcula con el último movimiento válido por miembro. La asistencia del día, la semana móvil, el mes y el mapa de calor se calculan en Rust y SQLite. Las gráficas se cargan al utilizarlas.
+- La central consulta cambios sin bloquear la fila de la sede cuando la versión coincide, mantiene el control de sesión y trae adjuntos solo cuando hacen falta.
+
+### Reproducir la medición
+
+Ejecuta `cargo test --manifest-path src-tauri/Cargo.toml --bin powergym history_volume -- --nocapture`. Usa SQLite en memoria con un miembro, 20.000 accesos antiguos y 20.000 eventos de auditoría adicionales. Mide tres lecturas autenticadas con serialización JSON, sin incluir la creación de datos. En el equipo de desarrollo, la mediana pasó de 952,8 ms a 1,08 ms y la respuesta de 5.131.004 a 5.325 bytes. Es una comparación en compilación de pruebas para este historial específico. No mide tiempo de red, arranque, renderizado ni concurrencia máxima.
+
+El archivo JavaScript inicial de producción bajó de 1.104.884 a 644.129 bytes sin comprimir. La biblioteca de gráficas pasó a un archivo de carga diferida. Los demás conjuntos de trabajo, como miembros, pagos y contratos, siguen creciendo con la sede. Para dimensionar una instalación grande conviene medir con volúmenes representativos de esos datos y de sesiones simultáneas.
+
 ## Fase 13 · Sucursales y equipos
 
 El mismo ejecutable incluye el cliente y el servicio central. La base local sigue disponible. Para trabajar en red, consulta [Instalar y operar la central](CENTRAL.md). En el inicio de sesión, **Conectar a una sucursal** permite elegir servidor y sede. En **Administrar red** puedes crear, renombrar o pausar sedes y comparar miembros e ingresos mensuales.
@@ -134,7 +148,7 @@ Los archivos `.pgbak` nuevos usan [DPAPI de Windows](https://learn.microsoft.com
 - `npm run tauri dev` abre la aplicación nativa y utiliza el directorio local de la aplicación.
 - `npm run dev` ofrece una vista temporal en localhost, puerto 5173, con el motor Rust en memoria. El proceso se comparte entre pestañas. No uses información real. Detén el servidor para reiniciar el entorno.
 - `npm test` prueba operaciones y restauración en Rust. Con una vista temporal recién iniciada y Chromium de Playwright instalado, `npm run check:ui` recorre el flujo de recepción, caja, inventario, ventas, agenda, rutinas, mediciones, permisos deportivos y quiosco. Los datos de prueba están aislados de la base nativa. Para mantener el QR simulado visible durante un minuto, ejecuta `$env:POWERGYM_LONG="1"` en PowerShell antes de `npm run check:ui`.
-- `npm run desktop` compila la interfaz y el ejecutable en `src-tauri/target/release/powergym.exe`. La copia de la raíz corresponde a la fase 13. El binario no está firmado.
+- `npm run desktop` compila la interfaz y el ejecutable en `src-tauri/target/release/powergym.exe`. La copia de la raíz corresponde a la fase 14. El binario no está firmado.
 
 ## Alcance pendiente
 

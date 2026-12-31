@@ -553,6 +553,19 @@ try {
   await click("Guardar permisos");
   await page.waitForSelector(".permission-grid", { state: "detached" });
   await click("Auditoría");
+  await page.locator(".table tbody tr").first().waitFor();
+  await page.getByTitle("Página siguiente").click();
+  await page
+    .getByText(/Página 2 de/)
+    .first()
+    .waitFor();
+  await page.getByTitle("Página anterior").click();
+  await page.locator(".table[aria-busy=false]").first().waitFor();
+  const download = page.waitForEvent("download");
+  await click("CSV");
+  const exported = readFileSync(await (await download).path(), "utf8");
+  if (exported.split("\r\n").length <= 11)
+    throw Error("Exportación de auditoría incompleta");
   await click("Ver detalle");
   await page.getByText("Acciones restringidas", { exact: true }).waitFor();
   await shot("journal");

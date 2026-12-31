@@ -71,7 +71,7 @@ impl Remote {
         if !s(&a, "label").is_empty() {
             self.label = s(&a, "label").into();
         }
-        if !matches!(op, "media" | "chat") && a["revision"].is_number() {
+        if !matches!(op, "media" | "history" | "chat") && a["revision"].is_number() {
             self.revision = n(&a, "revision");
         }
         if !a.is_object() || self.label.is_empty() {

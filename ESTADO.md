@@ -38,4 +38,4 @@ La aplicación admite SQLite local o un servidor PostgreSQL con sedes independie
 
 ## Antes del uso comercial
 
-Se probaron operaciones en bases temporales y lectura del QR por cámara simulada, permisos, recuperación y restauración. Quedan pruebas con periféricos, volumen de datos y jornadas reales, revisión de seguridad y restauraciones periódicas. El cliente todavía recibe todos los registros autorizados de una sesión. La paginación y las consultas agregadas en Rust son importantes antes de crecer.
+Se probaron operaciones en bases temporales y lectura del QR por cámara simulada, permisos, recuperación y restauración. Quedan pruebas con periféricos, volumen de datos y jornadas reales, revisión de seguridad y restauraciones periódicas. La fase 14 incorpora paginación en el servidor para auditoría y accesos, agregados de asistencia, índices y adjuntos bajo demanda. La prueba con 40.000 movimientos históricos se describe en README.md. Queda medir la carga con grandes cantidades de socios, pagos y equipos concurrentes.

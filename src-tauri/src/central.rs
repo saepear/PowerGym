@@ -6,7 +6,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Sqlite};
 use std::{collections::HashMap, sync::Arc, time::Instant};
 fn storage(_: sqlx::Error) -> String {
     "Error de almacenamiento central. Comprueba el estado antes de repetir la operación.".into()
@@ -37,37 +37,24 @@ async fn track(g: &mut Gym) -> Result<()> {
 async fn load(db: &mut PgConnection, b: &str) -> Result<Gym> {
     let mut g = Gym::open(None).await?;
     let mut tx = g.db.begin().await.map_err(storage)?;
-    for (id, k, d) in sqlx::query_as::<_, (i64, String, String)>(
-        "SELECT id,kind,data FROM pgym_record WHERE branch=$1",
-    )
-    .bind(b)
-    .fetch_all(&mut *db)
-    .await
-    .map_err(storage)?
-    {
-        sqlx::query("INSERT INTO records VALUES(?,?,?)")
-            .bind(id)
-            .bind(k)
-            .bind(d)
-            .execute(&mut *tx)
-            .await
-            .map_err(storage)?;
-    }
-    for (id, k, d) in sqlx::query_as::<_, (i64, String, String)>(
-        "SELECT member,kind,body FROM pgym_media WHERE branch=$1",
-    )
-    .bind(b)
-    .fetch_all(&mut *db)
-    .await
-    .map_err(storage)?
-    {
-        sqlx::query("INSERT INTO media VALUES(?,?,?)")
-            .bind(id)
-            .bind(k)
-            .bind(d)
-            .execute(&mut *tx)
-            .await
-            .map_err(storage)?;
+    // Bound cold-start memory. Attachments stay in PostgreSQL until requested.
+    let mut cursor = 0i64;
+    loop {
+        let batch = sqlx::query_as::<_, (i64, String, String)>(
+            "SELECT id,kind,data FROM pgym_record WHERE branch=$1 AND id>$2 ORDER BY id LIMIT 250",
+        )
+        .bind(b)
+        .bind(cursor)
+        .fetch_all(&mut *db)
+        .await
+        .map_err(storage)?;
+        let Some(last) = batch.last() else { break };
+        cursor = last.0;
+        let mut insert = sqlx::QueryBuilder::<Sqlite>::new("INSERT INTO records(id,kind,data) ");
+        insert.push_values(batch, |mut row, (id, k, d)| {
+            row.push_bind(id).push_bind(k).push_bind(d);
+        });
+        insert.build().execute(&mut *tx).await.map_err(storage)?;
     }
     for (id, t) in
         sqlx::query_as::<_, (i64, i64)>("SELECT account,stamp FROM pgym_failure WHERE branch=$1")
@@ -130,7 +117,7 @@ async fn save(db: &mut PgConnection, b: &str, g: &mut Gym, op: &str) -> Result<b
                 .map_err(storage)?;
         }
     }
-    sqlx::raw_sql("DELETE FROM dirty;DELETE FROM files")
+    sqlx::raw_sql("DELETE FROM dirty;DELETE FROM files;DELETE FROM media")
         .execute(&mut g.db)
         .await
         .map_err(storage)?;
@@ -276,6 +263,27 @@ impl Central {
         if matches!(op, "setup" | "initialize" | "restore" | "backup" | "verify") {
             return Err("Las copias se administran en el servidor".into());
         }
+        if op == "poll" {
+            // A single read checks revocation and freshness without a branch write lock.
+            let stamp = {
+                let map = self.sessions.lock().await;
+                map.get(token)
+                    .filter(|a| a.started.elapsed().as_secs() < 43200 && a.branch == b)
+                    .map(|a| (a.uid, a.epoch, a.hash.clone()))
+            };
+            let Some((uid, epoch, hash)) = stamp else {
+                return Ok(json!({"expired":true}));
+            };
+            let row=sqlx::query_as::<_,(String,i64,i64)>("SELECT name,revision,barrier FROM pgym_branch JOIN pgym_record ON branch=code WHERE code=$1 AND active AND epoch=$2 AND id=$3 AND kind='user' AND data::json->>'hash'=$4 AND NOT coalesce((data::json->>'disabled')::boolean,false)").bind(b).bind(epoch).bind(uid).bind(hash).fetch_optional(&self.pool).await.map_err(storage)?;
+            let Some((label, rev, barrier)) = row else {
+                return Ok(json!({"expired":true}));
+            };
+            if n(&x, "revision") == rev || v["hold"] == true {
+                return Ok(
+                    json!({"unchanged":true,"label":label,"stale":n(&x,"revision")<barrier}),
+                );
+            }
+        }
         let mut db = self.pool.begin().await.map_err(storage)?;
         let Some((label, mut rev, epoch,barrier)) = sqlx::query_as::<_, (String, i64, i64,i64)>(
             "SELECT name,revision,epoch,barrier FROM pgym_branch WHERE code=$1 AND active FOR UPDATE",
@@ -294,13 +302,19 @@ impl Central {
         if op == "connect" {
             return Ok(json!({"label":label,"setup":false}));
         }
-        let cache = self
-            .cache
-            .lock()
-            .await
-            .entry(b.to_string())
-            .or_default()
-            .clone();
+        let cache = {
+            let mut caches = self.cache.lock().await;
+            if caches.len() >= 6 && !caches.contains_key(b) {
+                if let Some(id) = caches
+                    .iter()
+                    .find(|(_, state)| Arc::strong_count(state) == 1)
+                    .map(|(id, _)| id.clone())
+                {
+                    caches.remove(&id);
+                }
+            }
+            caches.entry(b.to_string()).or_default().clone()
+        };
         let mut slot = cache.lock().await;
         // Drop the projection on cancellation or failed commit. Never publish uncommitted state.
         let mut g = match slot.take() {
@@ -328,8 +342,10 @@ impl Central {
                     json!({"unchanged":true,"label":label,"stale":n(&x,"revision")<barrier}),
                 );
             }
-            if !matches!(op, "poll" | "read" | "media" | "logout" | "access" | "chat")
-                && (n(&x, "revision") < barrier || n(&x, "revision") > rev)
+            if !matches!(
+                op,
+                "poll" | "read" | "history" | "media" | "logout" | "access" | "chat"
+            ) && (n(&x, "revision") < barrier || n(&x, "revision") > rev)
             {
                 *slot = Some((rev, g));
                 return Err("Otro equipo actualizó la sede. Cierra el formulario y actualiza antes de guardar.".into());
@@ -337,13 +353,42 @@ impl Central {
             g.user = a.uid;
             g.pending_gate = a.pending.take();
         }
-        let result = if op == "chat" {
+        let mut result = if op == "chat" {
             chat(&mut g, v).await
         } else {
             g.run(if op == "poll" { "read" } else { op }, v.clone())
                 .await
         };
-        if save(&mut db, b, &mut g, op).await? {
+        // Respect the role and photo rules checked by Gym before loading any blob.
+        if let Ok(value) = &mut result {
+            if op == "media" {
+                for (k, d) in sqlx::query_as::<_, (String, String)>(
+                    "SELECT kind,body FROM pgym_media WHERE branch=$1 AND member=$2",
+                )
+                .bind(b)
+                .bind(n(v, "id"))
+                .fetch_all(&mut *db)
+                .await
+                .map_err(storage)?
+                {
+                    value[k] = d.into();
+                }
+            } else if op == "access"
+                && value["result"].get("photo").is_some()
+                && matches!(s(&value["user"], "role"), "Administrador" | "Recepción")
+            {
+                value["result"]["photo"] = sqlx::query_scalar::<_, String>(
+                    "SELECT body FROM pgym_media WHERE branch=$1 AND member=$2 AND kind='photo'",
+                )
+                .bind(b)
+                .bind(n(&value["result"], "member"))
+                .fetch_optional(&mut *db)
+                .await
+                .map_err(storage)?
+                .into();
+            }
+        }
+        if !matches!(op, "history" | "media") && save(&mut db, b, &mut g, op).await? {
             rev += 1;
         }
         db.commit().await.map_err(storage)?;
@@ -511,9 +556,12 @@ mod tests {
         );
         assert_ne!(one.is_ok(), two.is_ok());
         a.route("read", json!({})).await.unwrap();
-        a.route("member", json!({"name":"Ana","doc":"13579"}))
-            .await
-            .unwrap();
+        a.route(
+            "member",
+            json!({"name":"Ana","doc":"13579","photo":"data:image/png;base64,YQ=="}),
+        )
+        .await
+        .unwrap();
         c.cache.lock().await.clear();
         let held = b.route("poll", json!({"hold":true})).await.unwrap();
         assert_eq!(held["stale"], true);
@@ -523,6 +571,16 @@ mod tests {
             .is_err());
         let snap = b.route("poll", json!({})).await.unwrap();
         assert_eq!(snap["data"]["member"][0]["name"], "Ana");
+        let media = b
+            .route("media", json!({"id":snap["data"]["member"][0]["id"]}))
+            .await
+            .unwrap();
+        assert_eq!(media["photo"], "data:image/png;base64,YQ==");
+        let history = b
+            .route("history", json!({"kind":"audit","offset":0,"limit":2}))
+            .await
+            .unwrap();
+        assert_eq!(history["items"].as_array().unwrap().len(), 2);
         assert_eq!(snap["data"]["shift"].as_array().unwrap().len(), 1);
         assert_eq!(b.route("poll", json!({})).await.unwrap()["unchanged"], true);
         assert!(b.route("local", json!({})).await.is_err());

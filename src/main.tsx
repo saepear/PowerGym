@@ -36,7 +36,7 @@ import {
 import { Checkout } from "./Checkout";
 import { GuidedForm } from "./GuidedForm";
 import { AccessCard } from "./AccessCard";
-import React, { useEffect, useState, useRef } from "react";
+import React, { useMemo, useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -51,15 +51,7 @@ import {
   flexRender,
   type SortingState,
 } from "@tanstack/react-table";
-import {
-  BarChart,
-  Bar,
-  ResponsiveContainer,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-} from "recharts";
+
 import * as I from "lucide-react";
 import "@fontsource-variable/inter/index.css";
 import "./style.css";
@@ -67,6 +59,9 @@ import "./polish.css";
 import "./gate.css";
 
 type Row = Record<string, any>;
+const AttendanceChart = React.lazy(() =>
+  import("./Charts").then((m) => ({ default: m.AttendanceChart })),
+);
 const native = isTauri();
 const pages: Record<string, [string, I.LucideIcon, string]> = {
   home: ["Panel general", I.LayoutDashboard, "General"],
@@ -276,12 +271,14 @@ function WindowBar() {
 function Table({
   rows,
   cols,
+  history,
   actions,
   compact = false,
   empty = "Sin registros todavía",
 }: {
   rows: Row[];
   cols: string;
+  history?: { kind: "audit" | "access"; member?: number; version: unknown };
   actions?: (x: Row) => React.ReactNode;
   compact?: boolean;
   empty?: string;
@@ -328,15 +325,76 @@ function Table({
   const filtered = Object.entries(conditions).filter(([, v]) => v);
   const count = filtered.length + Number(!!from || !!to);
   const query = normalize(q);
-  const data = rows.filter((x) => {
-    const day = temporal ? String(x[temporal] || "").slice(0, 10) : "";
-    if ((from || to) && (!day || day < from || (!!to && day > to)))
-      return false;
-    return (
-      filtered.every(([k, v]) => String(x[k] ?? "") === v) &&
-      (!query || keys.some((k) => normalize(x[k]).includes(query)))
+  const [pagination, paginate] = useState({ pageSize: 10, pageIndex: 0 });
+  const [pageData, updatePage] = useState<Row>({}),
+    [loading, load] = useState(false),
+    [failure, fail] = useState(""),
+    [exporting, write] = useState(false);
+  const params = {
+    kind: history?.kind,
+    member: history?.member,
+    q: query,
+    conditions,
+    from,
+    to,
+    sort: sort[0]?.id,
+    desc: sort[0]?.desc,
+    limit: pagination.pageSize,
+    offset: pagination.pageIndex * pagination.pageSize,
+    expanded,
+  };
+  const signature = JSON.stringify(params);
+  useEffect(() => {
+    if (!history) return;
+    let live = true;
+    load(true);
+    fail("");
+    const timer = setTimeout(
+      () => {
+        request("history", params)
+          .then((a) => {
+            if (!live) return;
+            if (!Array.isArray(a.items))
+              throw new Error("Vuelve a iniciar sesión");
+            updatePage(a);
+          })
+          .catch((e) => {
+            if (live) {
+              fail(String(e));
+              updatePage({});
+            }
+          })
+          .finally(() => {
+            if (live) load(false);
+          });
+      },
+      query ? 200 : 0,
     );
-  });
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [signature, history?.version]);
+  const data: Row[] = useMemo(
+    () =>
+      history
+        ? pageData.items || []
+        : !query && !count
+          ? rows
+          : rows.filter((x) => {
+              const day = temporal
+                ? String(x[temporal] || "").slice(0, 10)
+                : "";
+              if ((from || to) && (!day || day < from || (!!to && day > to)))
+                return false;
+              return (
+                filtered.every(([k, v]) => String(x[k] ?? "") === v) &&
+                (!query || keys.some((k) => normalize(x[k]).includes(query)))
+              );
+            }),
+    [history?.kind, pageData, rows, query, from, to, conditions, cols],
+  );
+  const total = history ? pageData.total || 0 : data.length;
   const table = useReactTable<Row>({
     data,
     columns: keys.map((k) => ({
@@ -386,8 +444,15 @@ function Table({
         return String(a);
       },
     })),
-    state: { sorting: sort },
-    onSortingChange: S,
+    state: { sorting: sort, pagination },
+    manualSorting: !!history,
+    manualPagination: !!history,
+    rowCount: total,
+    onPaginationChange: paginate,
+    onSortingChange: (value) => {
+      S(value);
+      table.setPageIndex(0);
+    },
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
@@ -398,7 +463,7 @@ function Table({
       table.getState().pagination.pageIndex >= Math.max(1, table.getPageCount())
     )
       table.setPageIndex(0);
-  }, [data.length]);
+  }, [total]);
   function reset() {
     Q("");
     F("");
@@ -406,36 +471,69 @@ function Table({
     filter({});
     table.setPageIndex(0);
   }
-  function csv() {
-    const content = [
-      keys.map((k) => labels[k]),
-      ...table
-        .getSortedRowModel()
-        .rows.map(({ original: x }) => keys.map((k) => x[k])),
-    ]
-      .map((row) =>
-        row
-          .map(
-            (a) =>
-              '"' +
-              String(a ?? "")
-                .replace(/^[=+@-]/, "'$&")
-                .replaceAll('"', '""') +
-              '"',
+  async function csv() {
+    write(true);
+    fail("");
+    try {
+      const encode = (rows: any[][]) =>
+        rows
+          .map((row) =>
+            row
+              .map(
+                (a) =>
+                  '"' +
+                  String(a ?? "")
+                    .replace(/^[=+@-]/, "'$&")
+                    .replaceAll('"', '""') +
+                  '"',
+              )
+              .join(";"),
           )
-          .join(";"),
-      )
-      .join("\r\n");
-    const a = document.createElement("a");
-    a.download = "PowerGym.csv";
-    a.href = URL.createObjectURL(
-      new Blob(["\ufeff" + content], { type: "text/csv" }),
-    );
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+          .join("\r\n");
+      const parts = ["\ufeff", encode([keys.map((k) => labels[k])])];
+      if (history) {
+        for (let offset = 0; offset < total; offset += 500) {
+          const res = await request("history", {
+            ...params,
+            batch: true,
+            until: pageData.until,
+            offset,
+            limit: 500,
+          });
+          if (res.items?.length !== Math.min(500, total - offset))
+            throw "El historial cambió. Actualiza y vuelve a exportar.";
+          parts.push(
+            "\r\n",
+            encode(res.items.map((x: Row) => keys.map((k) => x[k]))),
+          );
+        }
+      } else
+        parts.push(
+          "\r\n",
+          encode(
+            table
+              .getSortedRowModel()
+              .rows.map(({ original: x }) => keys.map((k) => x[k])),
+          ),
+        );
+      const a = document.createElement("a");
+      a.download = "PowerGym.csv";
+      a.href = URL.createObjectURL(new Blob(parts, { type: "text/csv" }));
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+    } catch (e) {
+      fail(String(e));
+    } finally {
+      write(false);
+    }
   }
   return (
-    <div className="panel table">
+    <div className="panel table" aria-busy={loading}>
+      {failure && (
+        <p className="error" role="alert">
+          {failure}
+        </p>
+      )}
       {!compact && (
         <>
           <div className="tools">
@@ -472,19 +570,23 @@ function Table({
               </button>
             )}
             <small className="ml-auto" aria-live="polite">
-              {data.length === rows.length
-                ? rows.length
-                : data.length + " de " + rows.length}{" "}
-              {rows.length === 1 ? "registro" : "registros"}
+              {history
+                ? loading
+                  ? "Consultando…"
+                  : total
+                : data.length === rows.length
+                  ? rows.length
+                  : data.length + " de " + rows.length}{" "}
+              {total === 1 ? "registro" : "registros"}
             </small>
             <button
               className="btn"
-              disabled={!data.length}
+              disabled={!data.length || loading || exporting}
               onClick={csv}
               title="Exportar resultados ordenados"
             >
               <I.Download />
-              CSV
+              {exporting ? "Exportando…" : "CSV"}
             </button>
           </div>
           {expanded && (
@@ -530,7 +632,9 @@ function Table({
                     <option value="">Todos</option>
                     {Array.from(
                       new Set(
-                        rows.map((x) => String(x[k] ?? "")).filter(Boolean),
+                        history
+                          ? ((pageData.facets?.[k] || []) as string[])
+                          : rows.map((x) => String(x[k] ?? "")).filter(Boolean),
                       ),
                     )
                       .sort()
@@ -640,7 +744,7 @@ function Table({
           }}
         />
       )}
-      {!data.length && (
+      {!data.length && !loading && !failure && (
         <div className="empty">
           <I.Inbox />
           <b>{q || count ? "Sin coincidencias" : empty}</b>
@@ -653,7 +757,7 @@ function Table({
           )}
         </div>
       )}
-      {data.length > 10 && (
+      {total > 10 && (
         <div className="tools justify-end">
           <select
             className="mr-auto"
@@ -798,26 +902,42 @@ function App() {
     sub.member === id || sub.members?.includes(id);
   const subs = list("sub"),
     payments = list("payment"),
-    members = list("member").map((m) => {
-      const plans = subs.filter((x) => belongs(x, m.id) && !x.cancel);
-      const a =
-        plans.find((x) => x.active) || plans.find((x) => x.freeze) || plans[0];
-      return {
-        ...m,
-        plan: a?.name,
-        holder: a?.member,
-        end: a?.end,
-        status: !a
-          ? "Sin plan"
-          : a.active
-            ? "Activa"
-            : a.freeze
-              ? "Congelada"
-              : a.start > today
-                ? "Programada"
-                : "Vencida",
-      } as Row;
-    });
+    grouped = useMemo(() => {
+      const index = new Map<number, Row[]>();
+      for (const plan of subs)
+        if (!plan.cancel)
+          for (const id of new Set([plan.member, ...(plan.members || [])])) {
+            if (!index.has(id)) index.set(id, []);
+            index.get(id)!.push(plan);
+          }
+      return index;
+    }, [snap.data]),
+    members = useMemo(
+      () =>
+        list("member").map((m) => {
+          const plans = grouped.get(m.id) || [];
+          const a =
+            plans.find((x) => x.active) ||
+            plans.find((x) => x.freeze) ||
+            plans[0];
+          return {
+            ...m,
+            plan: a?.name,
+            holder: a?.member,
+            end: a?.end,
+            status: !a
+              ? "Sin plan"
+              : a.active
+                ? "Activa"
+                : a.freeze
+                  ? "Congelada"
+                  : a.start > today
+                    ? "Programada"
+                    : "Vencida",
+          } as Row;
+        }),
+      [grouped, today],
+    );
   useEffect(() => {
     let live = true;
     mediaSet({});
@@ -848,13 +968,12 @@ function App() {
                 .includes(k),
         );
   const access = list("access"),
-    entries = access.filter((x) => x.status === "Entrada"),
     inside = members.filter((m) => m.inside),
     active = members.filter((x) => x.status === "Activa"),
     due = active.filter(
       (x) =>
         Date.parse(x.end) - Date.parse(today) < gym.renew_days * 86400000 &&
-        !subs.some((a) => belongs(a, x.id) && !a.cancel && a.start > x.end),
+        !grouped.get(x.id)?.some((a) => a.start > x.end),
     ),
     pct = Math.round((100 * inside.length) / (gym.capacity || 1));
   const idle = active
@@ -864,12 +983,7 @@ function App() {
           ...m,
           absent: Math.floor(
             (Date.parse(today) -
-              Date.parse(
-                (entries.find((x) => x.member === m.id)?.at || m.at).slice(
-                  0,
-                  10,
-                ),
-              )) /
+              Date.parse((m.lastEntry || m.at).slice(0, 10))) /
               86400000,
           ),
         }) as Row,
@@ -1335,17 +1449,14 @@ function App() {
       );
     const delta =
       revenue(current) - revenue(payments.filter((x) => x.at.startsWith(prev)));
-    const visits = entries.filter((x) =>
-      period === "Hoy"
-        ? x.at.startsWith(today)
-        : period === "Este mes"
-          ? x.at.startsWith(month)
-          : Date.parse(today) - Date.parse(x.at.slice(0, 10)) < 7 * 86400000,
-    );
+    const bins: number[] =
+      snap.attendance?.hours?.[
+        period === "Hoy" ? 0 : period === "Este mes" ? 2 : 1
+      ] || Array(12).fill(0);
+    const visitCount = bins.reduce((a, b) => a + b, 0);
     const hours = Array.from({ length: 12 }, (_, i) => ({
       label: String(2 * i).padStart(2, "0") + ":00",
-      count: visits.filter((x) => Math.floor(+x.at.slice(11, 13) / 2) === i)
-        .length,
+      count: bins[i],
     }));
     return (
       <>
@@ -1393,54 +1504,17 @@ function App() {
             </div>
             <small>
               <b className="dot" />{" "}
-              {visits.length === 1
+              {visitCount === 1
                 ? "1 entrada registrada"
-                : visits.length + " entradas registradas"}
-              {visits.length > 0 &&
+                : visitCount + " entradas registradas"}
+              {visitCount > 0 &&
                 " · Mayor afluencia desde las " +
                   hours.reduce((a, b) => (a.count >= b.count ? a : b)).label}
             </small>
             <div className="graph">
-              <ResponsiveContainer>
-                <BarChart data={hours}>
-                  <CartesianGrid
-                    vertical={false}
-                    stroke="var(--line)"
-                    strokeDasharray="4 5"
-                  />
-                  <XAxis
-                    dataKey="label"
-                    axisLine={false}
-                    tickLine={false}
-                    tickMargin={10}
-                    minTickGap={6}
-                  />
-                  <YAxis
-                    allowDecimals={false}
-                    width={28}
-                    axisLine={false}
-                    tickLine={false}
-                    domain={[0, (v: number) => Math.max(4, v)]}
-                  />
-                  <Tooltip
-                    cursor={{ fill: "var(--hover)" }}
-                    contentStyle={{
-                      background: "var(--panel)",
-                      border: "1px solid var(--line)",
-                      borderRadius: 10,
-                    }}
-                  />
-                  <Bar
-                    name="Entradas"
-                    dataKey="count"
-                    isAnimationActive={!reduce}
-                    animationDuration={220}
-                    fill="var(--green)"
-                    radius={[6, 6, 0, 0]}
-                    maxBarSize={36}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
+              <React.Suspense fallback={<small>Cargando gráfica…</small>}>
+                <AttendanceChart hours={hours} reduce={reduce} />
+              </React.Suspense>
             </div>
           </section>
           <section className="panel">
@@ -1715,10 +1789,9 @@ function App() {
                 show={show}
                 modal={modal}
                 profile={(id) => show("profile", get("member", id))}
-                records={access}
+                daily={snap.attendance?.daily || {}}
                 count={inside.length}
                 capacity={gym.capacity}
-                today={today}
               />
             ) : (
               <section className="panel">
@@ -1728,7 +1801,11 @@ function App() {
             {desk && (
               <>
                 <h2>Movimientos de acceso</h2>
-                {table(access, "at name status reason source note")}
+                <Table
+                  rows={[]}
+                  cols="at name status reason source note"
+                  history={{ kind: "access", version: snap.data }}
+                />
                 {!!inside.length && (
                   <>
                     <h2>Dentro del gimnasio</h2>
@@ -2068,32 +2145,23 @@ function App() {
             ),
         );
       case "audit":
-        return table(list("audit"), "at actor name target", (x: Row) =>
-          btn("journal", "Ver detalle", x),
+        return (
+          <Table
+            rows={[]}
+            cols="at actor name target"
+            history={{ kind: "audit", version: snap.data }}
+            actions={(x) => btn("journal", "Ver detalle", x)}
+          />
         );
       case "finance":
       case "report": {
-        const heat = Array.from({ length: 7 }, () => Array(24).fill(0));
-        for (const x of entries)
-          if (x.at.startsWith(month))
-            heat[(new Date(x.at.slice(0, 10)).getUTCDay() + 6) % 7][
-              +x.at.slice(11, 13)
-            ]++;
+        const heat: number[][] = snap.attendance.heat;
         const peak = Math.max(1, ...heat.flat());
-        const byPlan = [
-          ...new Set(
-            current
-              .filter((x) => x.category === "Membresías")
-              .map((x) => x.name),
-          ),
-        ].map((name) => ({
-          name,
-          value: sum(
-            current.filter(
-              (x) => x.name === name && x.category === "Membresías",
-            ),
-          ),
-        }));
+        const totals = new Map<string, number>();
+        for (const x of current)
+          if (x.category === "Membresías")
+            totals.set(x.name, (totals.get(x.name) || 0) + x.amount);
+        const byPlan = Array.from(totals, ([name, value]) => ({ name, value }));
         return (
           <>
             {metrics([
@@ -2242,9 +2310,7 @@ function App() {
                 {table(
                   members.map((m) => ({
                     ...m,
-                    count: entries.filter(
-                      (x) => x.member === m.id && x.at.startsWith(month),
-                    ).length,
+                    count: snap.attendance.counts[m.id] || 0,
                   })),
                   "name plan count",
                 )}
@@ -2509,7 +2575,12 @@ function App() {
           <Table compact rows={own("payment")} cols="at name amount method" />
         )}
         {desk && tab === "Asistencia" && (
-          <Table compact rows={own("access")} cols="at status reason" />
+          <Table
+            compact
+            rows={[]}
+            history={{ kind: "access", member: m.id, version: snap.data }}
+            cols="at status reason"
+          />
         )}
         {sport && tab === "Rutinas" && (
           <>

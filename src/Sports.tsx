@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, lazy, Suspense } from "react";
 import {
   CalendarDays,
   ChevronLeft,
@@ -13,15 +13,9 @@ import {
   Copy,
   Activity,
 } from "lucide-react";
-import {
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  CartesianGrid,
-} from "recharts";
+const TrendChart = lazy(() =>
+  import("./Charts").then((m) => ({ default: m.TrendChart })),
+);
 type Row = Record<string, any>;
 type Show = (op?: string, item?: Row) => void;
 const days = [
@@ -410,44 +404,14 @@ export function Evolution({ records }: { records: Row[] }) {
         <small>Registra otra medición para comparar el cambio.</small>
       ) : (
         <div style={{ height: 185 }}>
-          <ResponsiveContainer>
-            <LineChart
-              data={samples}
-              margin={{ top: 14, right: 25, bottom: 4, left: 0 }}
-            >
-              <CartesianGrid
-                vertical={false}
-                stroke="var(--line)"
-                strokeDasharray="3 5"
-              />
-              <XAxis
-                dataKey="day"
-                tickFormatter={short}
-                minTickGap={30}
-                fontSize={11}
-              />
-              <YAxis
-                domain={["auto", "auto"]}
-                tickFormatter={(n: number) => n.toLocaleString("es-CO")}
-                fontSize={11}
-              />
-              <Tooltip
-                labelFormatter={(x) => short(String(x))}
-                contentStyle={{
-                  background: "var(--panel)",
-                  border: "1px solid var(--line)",
-                }}
-              />
-              <Line
-                type="linear"
-                name={measures[k]}
-                dataKey={k}
-                stroke="var(--green)"
-                strokeWidth={2.5}
-                isAnimationActive={false}
-              />
-            </LineChart>
-          </ResponsiveContainer>
+          <Suspense fallback={<small>Cargando gráfica…</small>}>
+            <TrendChart
+              samples={samples}
+              k={k}
+              name={measures[k]}
+              short={short}
+            />
+          </Suspense>
         </div>
       )}
     </section>

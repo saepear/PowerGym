@@ -6,8 +6,11 @@ mod communications;
 mod gate;
 #[cfg(test)]
 mod gate_tests;
+mod history;
 mod loyalty;
 mod network;
+#[cfg(test)]
+mod scale_tests;
 mod security;
 mod sports;
 #[cfg(test)]
@@ -137,6 +140,12 @@ impl Gym {
         }
         let mut db = SqliteConnection::connect_with(&opt).await.map_err(err)?;
         sqlx::raw_sql("CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)));
+CREATE INDEX IF NOT EXISTS operational ON records(id) WHERE kind NOT IN ('access','audit');
+CREATE INDEX IF NOT EXISTS by_kind ON records(kind,id);
+CREATE INDEX IF NOT EXISTS history_time ON records(kind,json_extract(data,'$.at'),id);
+CREATE INDEX IF NOT EXISTS attendance_hour ON records(substr(json_extract(data,'$.at'),1,13),json_extract(data,'$.member')) WHERE kind='access' AND json_extract(data,'$.status')='Entrada';
+CREATE INDEX IF NOT EXISTS member_access ON records(json_extract(data,'$.member'),id) WHERE kind='access';
+CREATE INDEX IF NOT EXISTS member_events ON records(json_extract(data,'$.member'),json_extract(data,'$.status'),id) WHERE kind='access';
 CREATE TABLE IF NOT EXISTS failures(account INTEGER,stamp INTEGER);
 CREATE TABLE IF NOT EXISTS installation(origin TEXT NOT NULL);
 INSERT INTO installation SELECT hex(randomblob(16)) WHERE NOT EXISTS(SELECT 1 FROM installation);
@@ -201,6 +210,19 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
     }
     async fn operation(&mut self, op: &str, v: V) -> Result<V> {
         let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await.map_err(err)?;
+        if op == "read" && self.user == 0 {
+            let registered: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM records WHERE kind='user')")
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(err)?;
+            if registered {
+                return Ok(json!({"setup":false}));
+            }
+        }
+        if op == "history" {
+            return history::page(&mut tx, self.user, &v).await;
+        }
         if op == "media" {
             let role:Option<String>=sqlx::query_scalar("SELECT json_extract(data,'$.role') FROM records WHERE id=? AND kind='user' AND coalesce(json_extract(data,'$.disabled'),0)=0").bind(self.user).fetch_optional(&mut *tx).await.map_err(err)?;
             if !matches!(role.as_deref(), Some("Administrador" | "Recepción")) {
@@ -219,7 +241,13 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
             return Ok(out);
         }
         let mut r: Vec<V> = sqlx::query_scalar::<_, String>(
-            "SELECT json_set(data,'$.id',id,'$.kind',kind) FROM records ORDER BY id DESC",
+            // Gate and reminders need the last entry and exit even across midnight.
+            "WITH selected(id) AS (
+              SELECT id FROM records INDEXED BY operational WHERE kind NOT IN ('access','audit')
+              UNION SELECT id FROM (SELECT id FROM records WHERE kind='access' ORDER BY id DESC LIMIT 10)
+              UNION SELECT (SELECT max(id) FROM records WHERE kind='access' AND json_extract(data,'$.member')=+m.id AND json_extract(data,'$.status')='Entrada') FROM records m WHERE m.kind='member'
+              UNION SELECT (SELECT max(id) FROM records WHERE kind='access' AND json_extract(data,'$.member')=+m.id AND json_extract(data,'$.status')='Salida') FROM records m WHERE m.kind='member')
+            SELECT json_set(data,'$.id',id,'$.kind',kind) FROM records WHERE id IN selected ORDER BY id DESC",
         )
         .fetch_all(&mut *tx)
         .await
@@ -1084,6 +1112,11 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
         {
             communications::sync(&mut tx, &mut r, &at).await?;
         }
+        let attendance = if desk {
+            history::stats(&mut tx, today).await?
+        } else {
+            V::Null
+        };
         tx.commit().await.map_err(err)?;
         if op == "recover" {
             self.user = 0;
@@ -1117,12 +1150,13 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
         for mut a in r {
             let k = s(&a, "kind").to_owned();
             match k.as_str() {
+                "audit" => continue,
                 "program" | "comm_rule" => continue,
                 "points" | "referral" | "reward" if !desk => continue,
                 "promo" if !desk && n(&a, "member") > 0 => continue,
                 "message" if !admin => continue,
                 "contact" if !desk => continue,
-                "user" | "audit" | "machine" | "service" if !admin => continue,
+                "user" | "machine" | "service" if !admin => continue,
                 "user" => {
                     security::public(&mut a);
                 }
@@ -1157,14 +1191,28 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 .filter(|(_, a)| a["status"] == "Entrada")
                 .map(|(id, _)| id)
                 .collect();
+        let mut last_entries = std::collections::HashMap::new();
+        if let Some(events) = data["access"].as_array_mut() {
+            for a in events.iter().filter(|a| a["status"] == "Entrada") {
+                last_entries
+                    .entry(n(a, "member"))
+                    .or_insert_with(|| a["at"].clone());
+            }
+            events.truncate(10);
+        }
         if let Some(members) = data["member"].as_array_mut() {
             for m in members {
+                if let Some(at) = last_entries.remove(&n(m, "id")) {
+                    m["lastEntry"] = at;
+                }
                 m["inside"] = active.contains(&n(m, "id")).into();
             }
         }
-        Ok(
-            json!({"user":user,"loyalty":loyalty,"comm":comm,"gate":gate,"data":data,"result":result,"today":t,"target":target,"forecast":forecast,"finance":finance,"backups":admin.then(||backups::summary(&self.dir,&self.backup_warning))}),
-        )
+        let mut response = json!({"user":user,"comm":comm,"gate":gate,"result":result,"today":t,"target":target,"forecast":forecast,"finance":finance,"backups":admin.then(||backups::summary(&self.dir,&self.backup_warning))});
+        response["attendance"] = attendance;
+        response["loyalty"] = loyalty.into();
+        response["data"] = data;
+        Ok(response)
     }
 }
 

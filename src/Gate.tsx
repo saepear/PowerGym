@@ -273,8 +273,7 @@ export function Station({
   profile,
   count,
   capacity,
-  records,
-  today,
+  daily,
 }: {
   cfg: Row;
   question: React.ReactNode;
@@ -288,31 +287,17 @@ export function Station({
   profile: (id: number) => void;
   count: number;
   capacity: number;
-  records: Row[];
-  today: string;
+  daily: Row;
 }) {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!modal && !question) input.current?.focus({ preventScroll: true });
   }, [modal, !!question]);
-  const daily = records.filter((a) => a.at.startsWith(today));
   const stats = [
     ["Dentro ahora", count + " / " + capacity, I.Users],
-    [
-      "Entradas hoy",
-      daily.filter((a) => a.status === "Entrada").length,
-      I.LogIn,
-    ],
-    [
-      "Salidas hoy",
-      daily.filter((a) => a.status === "Salida").length,
-      I.LogOut,
-    ],
-    [
-      "Denegados hoy",
-      daily.filter((a) => a.status === "Denegado").length,
-      I.ShieldAlert,
-    ],
+    ["Entradas hoy", daily.Entrada || 0, I.LogIn],
+    ["Salidas hoy", daily.Salida || 0, I.LogOut],
+    ["Denegados hoy", daily.Denegado || 0, I.ShieldAlert],
   ] as const;
   return (
     <div className="station">
