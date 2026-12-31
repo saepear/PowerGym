@@ -6,10 +6,11 @@ edition="2021"
 [build-dependencies]
 tauri-build= { version = "2", features = [] }
 [dependencies]
+axum="0.8"
 tauri= { version = "2", features = [] }
 serde= {version="1",features= ["derive"] }
 serde_json="1"
-sqlx= {version="0.8",default-features=false,features= ["sqlite", "runtime-tokio"] }
+sqlx= {version="0.8",default-features=false,features= ["sqlite", "postgres", "tls-native-tls", "runtime-tokio"] }
 tokio= {version="1",features= ["macros", "rt-multi-thread", "sync"] }
 argon2= {version="0.5",features= ["std"] }
 chrono="0.4"

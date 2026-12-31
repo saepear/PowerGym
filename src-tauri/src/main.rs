@@ -1,11 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod backups;
+mod central;
 mod commerce;
 mod communications;
 mod gate;
 #[cfg(test)]
 mod gate_tests;
 mod loyalty;
+mod network;
 mod security;
 mod sports;
 #[cfg(test)]
@@ -117,6 +119,7 @@ fn cash(r: &[V], shift: i64) -> i64 {
         .sum()
 }
 struct Gym {
+    remote: Option<network::Remote>,
     db: SqliteConnection,
     user: i64,
     dir: Option<PathBuf>,
@@ -143,6 +146,7 @@ CREATE TRIGGER IF NOT EXISTS immutable_points BEFORE UPDATE ON records WHEN old.
 CREATE TRIGGER IF NOT EXISTS immutable BEFORE UPDATE ON records WHEN old.kind in ('audit','payment','access','stock') BEGIN SELECT RAISE(ABORT,'Historial protegido'); END;
 CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(ABORT,'Historial protegido'); END;").execute(&mut db).await.map_err(err)?;
         Ok(Self {
+            remote: None,
             db,
             user: 0,
             dir,
@@ -1175,7 +1179,7 @@ async fn execute(
         return Err("Acceso restringido".into());
     }
     let prepare = op == "message" && v["status"] == "Preparado";
-    let result = state.lock().await.run(&op, v).await?;
+    let result = state.lock().await.route(&op, v).await?;
     #[cfg(windows)]
     if prepare {
         use std::os::windows::process::CommandExt;
@@ -1194,7 +1198,7 @@ async fn execute(
                 .map_err(err)?;
         }
     }
-    if op == "read" && result["user"]["id"].is_number() {
+    if result["site"].is_null() && op == "read" && result["user"]["id"].is_number() {
         let app = window.app_handle().clone();
         tauri::async_runtime::spawn(async move {
             if communications::dispatch(app).await.is_err() {
@@ -1202,7 +1206,12 @@ async fn execute(
             }
         });
     }
-    if op == "logout" || op == "restore" || op == "revoke_qr" || op == "issue_qr" {
+    if result["expired"] == true
+        || op == "logout"
+        || op == "restore"
+        || op == "revoke_qr"
+        || op == "issue_qr"
+    {
         if let Some(chat) = window.get_webview_window("whatsapp") {
             let _ = chat.destroy();
         }
@@ -1229,32 +1238,17 @@ async fn open_chat(
     }
     let mut gym = state.lock().await;
     let uid = gym.user;
-    let account: String = sqlx::query_scalar("SELECT data FROM records WHERE id=? AND kind='user'")
-        .bind(uid)
-        .fetch_one(&mut gym.db)
-        .await
-        .map_err(err)?;
-    let me: V = serde_json::from_str(&account).map_err(err)?;
-    if !matches!(s(&me, "role"), "Administrador" | "Recepción")
-        || me["disabled"] == true
-        || security::blocked(&me, "member")
-    {
-        return Err("Operación no permitida".into());
-    }
-    let record: String =
-        sqlx::query_scalar("SELECT data FROM records WHERE id=? AND kind='member'")
-            .bind(member)
-            .fetch_one(&mut gym.db)
-            .await
-            .map_err(err)?;
-    let person: V = serde_json::from_str(&record).map_err(err)?;
-    if token.is_empty() || s(&person, "qr") != token {
-        return Err("El carné ha cambiado. Abre el perfil de nuevo".into());
-    }
-    let mut phone: String = s(&person, "phone")
-        .chars()
-        .filter(char::is_ascii_digit)
-        .collect();
+    let session = gym.remote.as_ref().map(|r| r.session().to_owned());
+    let remote = session.is_some();
+    let (number, actor) = if remote {
+        let a = gym
+            .route("chat", json!({"member":member,"token":token}))
+            .await?;
+        (need(&a, "phone")?.to_owned(), String::new())
+    } else {
+        chat_person(&mut gym, member, &token).await?
+    };
+    let mut phone: String = number.chars().filter(char::is_ascii_digit).collect();
     if phone.len() == 10 && phone.starts_with('3') {
         phone.insert_str(0, "57")
     }
@@ -1282,7 +1276,11 @@ async fn open_chat(
         .path()
         .app_local_data_dir()
         .map_err(err)?
-        .join(format!("Chat-{uid}"));
+        .join(if remote {
+            format!("Chat-{}", session.as_deref().unwrap()[..8].to_owned())
+        } else {
+            format!("Chat-{uid}")
+        });
     std::fs::create_dir_all(&profile).map_err(err)?;
     let app = window.app_handle().clone();
     drop(gym);
@@ -1298,22 +1296,62 @@ async fn open_chat(
         .build()
         .map_err(err)?;
     let mut gym = state.lock().await;
-    if gym.user != uid {
+    if gym.user != uid || gym.remote.as_ref().map(|r| r.session()) != session.as_deref() {
         if let Some(chat) = app.get_webview_window("whatsapp") {
             let _ = chat.destroy();
         }
         return Err("La sesión ha cambiado".into());
     }
+    if remote {
+        return Ok(());
+    }
     security::log(
         &mut gym.db,
-        s(&me, "name"),
+        &actor,
         "chat",
         "Apertura de WhatsApp para preparar carné",
         member,
     )
     .await
 }
+async fn chat_person(gym: &mut Gym, member: i64, token: &str) -> Result<(String, String)> {
+    let uid = gym.user;
+    let account: String = sqlx::query_scalar("SELECT data FROM records WHERE id=? AND kind='user'")
+        .bind(uid)
+        .fetch_one(&mut gym.db)
+        .await
+        .map_err(err)?;
+    let me: V = serde_json::from_str(&account).map_err(err)?;
+    if !matches!(s(&me, "role"), "Administrador" | "Recepción")
+        || me["disabled"] == true
+        || security::blocked(&me, "member")
+    {
+        return Err("Operación no permitida".into());
+    }
+    let record: String =
+        sqlx::query_scalar("SELECT data FROM records WHERE id=? AND kind='member'")
+            .bind(member)
+            .fetch_one(&mut gym.db)
+            .await
+            .map_err(err)?;
+    let person: V = serde_json::from_str(&record).map_err(err)?;
+    if token.is_empty() || s(&person, "qr") != token {
+        return Err("El carné ha cambiado. Abre el perfil de nuevo".into());
+    }
+    Ok((s(&person, "phone").to_owned(), s(&me, "name").to_owned()))
+}
 fn main() {
+    let args: Vec<_> = std::env::args().collect();
+    if matches!(
+        args.get(1).map(String::as_str),
+        Some("--central" | "--import-branch")
+    ) {
+        if let Err(e) = tauri::async_runtime::block_on(central::start(args)) {
+            eprintln!("{e}");
+            std::process::exit(1)
+        }
+        return;
+    }
     #[cfg(debug_assertions)]
     if std::env::args().any(|s| s == "--sandbox") {
         use std::io::BufRead;

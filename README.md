@@ -1,8 +1,12 @@
 # PowerGym 0.1 · Windows x64
 
-Versión piloto para un equipo con WebView2. Los montos se registran en pesos colombianos enteros. El equipo define la fecha y hora local.
+Versión piloto para Windows con WebView2. Admite uso local y varias sucursales con servidor central. Los montos se registran en pesos colombianos enteros. La fecha y hora de operación corresponden al equipo local o al servidor de la red.
 
-## Primer uso
+## Fase 13 · Sucursales y equipos
+
+El mismo ejecutable incluye el cliente y el servicio central. La base local sigue disponible. Para trabajar en red, consulta [Instalar y operar la central](CENTRAL.md). En el inicio de sesión, **Conectar a una sucursal** permite elegir servidor y sede. En **Administrar red** puedes crear, renombrar o pausar sedes y comparar miembros e ingresos mensuales.
+
+## Primer uso local
 
 1. Abre PowerGym.exe. Define el aforo de PowerGym y crea el administrador. Usa al menos diez caracteres y guarda la contraseña en un lugar seguro. Genera el código de recuperación en Seguridad de mi cuenta.
 2. En Membresías crea un plan. Los días incluyen el de inicio. Cero visitas máximas significa acceso sin límite de visitas durante la vigencia.
@@ -130,7 +134,7 @@ Los archivos `.pgbak` nuevos usan [DPAPI de Windows](https://learn.microsoft.com
 - `npm run tauri dev` abre la aplicación nativa y utiliza el directorio local de la aplicación.
 - `npm run dev` ofrece una vista temporal en localhost, puerto 5173, con el motor Rust en memoria. El proceso se comparte entre pestañas. No uses información real. Detén el servidor para reiniciar el entorno.
 - `npm test` prueba operaciones y restauración en Rust. Con una vista temporal recién iniciada y Chromium de Playwright instalado, `npm run check:ui` recorre el flujo de recepción, caja, inventario, ventas, agenda, rutinas, mediciones, permisos deportivos y quiosco. Los datos de prueba están aislados de la base nativa. Para mantener el QR simulado visible durante un minuto, ejecuta `$env:POWERGYM_LONG="1"` en PowerShell antes de `npm run check:ui`.
-- `npm run desktop` compila la interfaz y el ejecutable en `src-tauri/target/release/powergym.exe`. La copia de la raíz corresponde a la fase 12. El binario no está firmado.
+- `npm run desktop` compila la interfaz y el ejecutable en `src-tauri/target/release/powergym.exe`. La copia de la raíz corresponde a la fase 13. El binario no está firmado.
 
 ## Alcance pendiente
 

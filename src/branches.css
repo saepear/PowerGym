@@ -1,0 +1,106 @@
+.link-site,
+.site-title,
+.site-entry,
+.site-tabs,
+.sites h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.link-site {
+  margin: 18px auto 0;
+  color: var(--green);
+  font-size: 13px;
+}
+.sites {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  color: inherit;
+  margin: auto;
+  width: min(660px, 92vw);
+  max-height: 88vh;
+  padding: 26px;
+  overscroll-behavior: contain;
+}
+.sites::backdrop {
+  background: #0009;
+  backdrop-filter: blur(5px);
+}
+.site-title {
+  justify-content: space-between;
+  margin: 14px 0;
+}
+.sites h2 {
+  margin: 0;
+}
+.site-entry {
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.site-entry > div {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.sites small {
+  display: block;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.sites form,
+.site-totals {
+  display: grid;
+  gap: 16px;
+  margin-top: 20px;
+}
+.site-tabs {
+  border-bottom: 1px solid var(--line);
+}
+.site-tabs button {
+  padding: 12px 4px;
+  color: var(--muted);
+}
+.site-tabs .active {
+  color: var(--green);
+  border-bottom: 2px solid;
+}
+.site-totals {
+  grid-template-columns: 1fr 1fr;
+  margin-bottom: 12px;
+}
+.site-totals div {
+  background: var(--bg);
+  border-radius: 10px;
+  padding: 12px;
+}
+.site-totals strong {
+  font-size: 19px;
+}
+.auth .sites .btn {
+  width: auto;
+  margin: 0;
+}
+.site-status {
+  color: var(--green);
+  max-width: 200px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+.site-offline {
+  position: fixed;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1500;
+  background: #632f0e;
+  color: white;
+  padding: 12px 20px;
+  border-radius: 12px;
+  pointer-events: none;
+}
+.auth article:has(.link-site) {
+  max-height: 100%;
+  overflow: auto;
+}

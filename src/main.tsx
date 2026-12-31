@@ -1,3 +1,4 @@
+import { Branches } from "./Branches";
 import { Loyalty, Wallet, LoyaltyForm } from "./Loyalty";
 import { Communications, Contact, Rule, Message } from "./Communications";
 import { useReader } from "./scanner";
@@ -698,6 +699,11 @@ async function request(op: string, v: Row) {
   return res;
 }
 function App() {
+  const [offline, setOffline] = useState(false),
+    [stale, setStale] = useState(false);
+  const network = useRef(false),
+    polling = useRef(false);
+  const base = useRef<number | undefined>(undefined);
   const [media, mediaSet] = useState<Row>({});
   const { page, go, modal, show, item } = useUI();
   const [snap, set] = useState<Row>({}),
@@ -734,6 +740,7 @@ function App() {
     timer = useRef(0),
     queue = useRef(Promise.resolve()),
     session = useRef(0);
+  network.current = !!snap.site;
   const user = snap.user || {},
     admin = user.role === "Administrador",
     desk = admin || user.role === "Recepción",
@@ -901,13 +908,26 @@ function App() {
   const current = payments.filter((x) => x.at.startsWith(month)),
     income = (a: Row[]) => sum(a.filter((x) => x.amount > 0));
   function run(op: string, v: Row = {}) {
-    const background = (op === "access" && !v.direction) || op === "read";
+    const background =
+      (op === "access" && !v.direction) || op === "read" || op === "poll";
+    if (
+      offline &&
+      network.current &&
+      !["poll", "read", "logout"].includes(op)
+    ) {
+      E(
+        "Espera a recuperar la conexión y comprueba los últimos movimientos antes de continuar.",
+      );
+      return Promise.resolve();
+    }
     if (!background) {
       if (lock.current) return Promise.resolve();
       lock.current = true;
       B(true);
       E("");
     }
+    if (network.current && !background && base.current)
+      v = { ...v, _base: base.current };
     const generation = session.current;
     queue.current = queue.current.then(async () => {
       if (generation !== session.current) {
@@ -934,6 +954,12 @@ function App() {
   async function processRequest(op: string, v: Row, background: boolean) {
     try {
       const res = await request(op, v);
+      if (res.site) {
+        setOffline(false);
+        setStale(!!res.stale);
+      }
+      if (res.unchanged) return;
+      if (op === "poll") op = "read";
       if (op === "verify") {
         show("restore", res.verification);
         return;
@@ -971,15 +997,23 @@ function App() {
       set(res);
       if (op === "new_code") return;
       if (!res.user) {
+        show();
+        H({});
+        mediaSet({});
+        publish(undefined);
+        pending.current = undefined;
+        setPrompt(undefined);
         N("");
         if (op === "logout" || op === "restore" || user.id) session.current++;
         setRecovery(false);
         setLoginNote(
-          res.recovered
-            ? "Contraseña actualizada. Inicia sesión con tu nueva contraseña."
-            : res.restored
-              ? "Copia restaurada. Inicia sesión con tus credenciales actuales."
-              : "",
+          res.expired
+            ? "La sesión de la sede terminó. Comprueba el acceso y vuelve a entrar."
+            : res.recovered
+              ? "Contraseña actualizada. Inicia sesión con tu nueva contraseña."
+              : res.restored
+                ? "Copia restaurada. Inicia sesión con tus credenciales actuales."
+                : "",
         );
         selectPupil(0);
         go("home");
@@ -1054,6 +1088,11 @@ function App() {
         }
       }
     } catch (e) {
+      if (
+        network.current &&
+        (op === "poll" || op === "read" || String(e).includes("Sin conexión"))
+      )
+        setOffline(true);
       if (v.choice === "Cancelar") return;
       if (op === "access" && !v.direction)
         announce({
@@ -1073,12 +1112,24 @@ function App() {
   sessionUser.current = user.id || 0;
   useEffect(() => {
     run("read");
+    let ticks = 0;
     const clock = setInterval(() => {
-      if (!lock.current && sessionUser.current) run("read");
-    }, 60000);
+      ticks++;
+      if (lock.current || !sessionUser.current || polling.current) return;
+      if (!network.current && ticks % 12) return;
+      const hold = !!useUI.getState().modal;
+      polling.current = true;
+      run(network.current && (ticks % 12 || hold) ? "poll" : "read", {
+        hold,
+      }).finally(() => {
+        polling.current = false;
+      });
+    }, 5000);
     return () => clearInterval(clock);
   }, []);
   useEffect(() => {
+    base.current = modal ? snap.site?.revision : undefined;
+    if (!modal && stale && network.current && sessionUser.current) run("read");
     see(false);
     dirty.current = false;
     askDiscard(false);
@@ -1205,7 +1256,7 @@ function App() {
         />
       );
     return (
-      <form key={op} onSubmit={submit}>
+      <form key={op + (snap.site?.branch || "")} onSubmit={submit}>
         <div className="fields single">
           {forms[op][1].split(" ").map((k) => (
             <label key={k}>
@@ -2247,7 +2298,23 @@ function App() {
                 Configurar lector
               </button>
             </section>
-            <Backups info={snap.backups} run={run} busy={busy} />
+            {snap.site ? (
+              <section className="panel">
+                <h2>
+                  <I.Server /> {snap.site.label}
+                </h2>
+                <p>
+                  Código de sede · {snap.site.branch} · Versión{" "}
+                  {snap.site.revision}
+                </p>
+                <small>
+                  Las copias se gestionan en PostgreSQL. Para cambiar de
+                  sucursal, cierra la sesión.
+                </small>
+              </section>
+            ) : (
+              <Backups info={snap.backups} run={run} busy={busy} />
+            )}
           </>
         );
     }
@@ -2835,6 +2902,13 @@ function App() {
         className={"app " + (light ? "light " : "") + (reduce ? "reduce" : "")}
       >
         {!kiosk && <WindowBar />}
+        {user.id > 0 && (offline || stale) && (
+          <div className="site-offline" role="status">
+            {offline
+              ? "Sin conexión · Última vista disponible. Reconectando…"
+              : "Hay cambios en la sede. Cierra el formulario para actualizar."}
+          </div>
+        )}
         {!user.id ? (
           <main className="auth">
             <section>
@@ -2857,8 +2931,12 @@ function App() {
                 </svg>
               </div>
               <div className="authfoot">
-                <I.Database /> Almacenamiento local <span>•</span>{" "}
-                {native ? "Modo sin conexión" : "Vista temporal"}
+                <I.Database />{" "}
+                {snap.site
+                  ? snap.site.label + " · " + snap.site.branch
+                  : native
+                    ? "Almacenamiento local · Sin conexión"
+                    : "Vista temporal"}
               </div>
             </section>
             <article>
@@ -2958,6 +3036,19 @@ function App() {
                   ) : (
                     <>
                       {form(login)}
+                      {native && !busy && (
+                        <Branches
+                          site={snap.site}
+                          request={request}
+                          connected={(a) => {
+                            set(a);
+                            E("");
+                            setLoginNote("");
+                            setOffline(false);
+                            setStale(false);
+                          }}
+                        />
+                      )}
                       {snap.setup && !!snap.archives?.length && (
                         <button
                           className="text recover"
@@ -3039,7 +3130,21 @@ function App() {
                   >
                     <I.PanelLeft />
                   </button>
-                  <span>{pages[page][2]}</span>
+                  {snap.site ? (
+                    <span
+                      className="site-status"
+                      title={
+                        "Sede " +
+                        snap.site.branch +
+                        " · Versión " +
+                        snap.site.revision
+                      }
+                    >
+                      {offline ? "Sin conexión" : snap.site.label}
+                    </span>
+                  ) : (
+                    <span>{pages[page][2]}</span>
+                  )}
                   <I.ChevronRight size={14} />
                   <b>{pages[page][0]}</b>
                   {user.role !== "Quiosco" && (
