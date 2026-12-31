@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod backups;
 mod commerce;
+mod communications;
 mod gate;
 #[cfg(test)]
 mod gate_tests;
@@ -429,6 +430,17 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                 u["disabled"] = json!(u["disabled"] != true);
                 title = format!("Cambio de acceso · {}", s(&u, "name"));
                 changes.push(("user", u));
+            }
+            "contact" | "comm_rule" | "message"
+                if admin || (op == "contact" && desk && !security::blocked(&me, "member")) =>
+            {
+                if op == "message" {
+                    communications::sync(&mut tx, &mut r, &at).await?;
+                }
+                let (kind, value, label) =
+                    communications::edit(&r, op, &v, &at, s(&me, "name"), self.dir.is_some())?;
+                changes.push((kind, value));
+                title = label;
             }
             "gate_settings" if admin => {
                 let mut current = rows(&r, "settings")
@@ -866,6 +878,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
                     {
                         let mut entry = b.clone();
                         entry["cancelled"] = true.into();
+                        entry["class_cancel"] = true.into();
                         changes.push(("reserve", entry));
                     }
                 }
@@ -1028,6 +1041,25 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
             item["kind"] = kind.into();
             r.insert(0, item);
         }
+        if matches!(
+            op,
+            "login"
+                | "read"
+                | "contact"
+                | "comm_rule"
+                | "message"
+                | "member"
+                | "subscribe"
+                | "pay"
+                | "freeze"
+                | "cancel"
+                | "reserve"
+                | "cancel_event"
+                | "access"
+        ) && rows(&r, "contact").next().is_some()
+        {
+            communications::sync(&mut tx, &mut r, &at).await?;
+        }
         tx.commit().await.map_err(err)?;
         if op == "recover" {
             self.user = 0;
@@ -1052,6 +1084,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
         }
         commerce::prepare(&mut r, &t);
         let finance = admin.then(|| commerce::finance(&r, &t[..7]));
+        let comm = admin.then(|| communications::info(&r, self.dir.is_some()));
         let forecast = admin.then(|| renewals(&r, today));
         sports::attendance(&mut r);
         sports::scope(&mut r, &mut user);
@@ -1059,6 +1092,9 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
         for mut a in r {
             let k = s(&a, "kind").to_owned();
             match k.as_str() {
+                "comm_rule" => continue,
+                "message" if !admin => continue,
+                "contact" if !desk => continue,
                 "user" | "audit" | "machine" | "service" if !admin => continue,
                 "user" => {
                     security::public(&mut a);
@@ -1100,7 +1136,7 @@ CREATE TRIGGER IF NOT EXISTS retain BEFORE DELETE ON records BEGIN SELECT RAISE(
             }
         }
         Ok(
-            json!({"user":user,"gate":gate,"data":data,"result":result,"today":t,"target":target,"forecast":forecast,"finance":finance,"backups":admin.then(||backups::summary(&self.dir,&self.backup_warning))}),
+            json!({"user":user,"comm":comm,"gate":gate,"data":data,"result":result,"today":t,"target":target,"forecast":forecast,"finance":finance,"backups":admin.then(||backups::summary(&self.dir,&self.backup_warning))}),
         )
     }
 }
@@ -1115,7 +1151,34 @@ async fn execute(
     if window.label() != "main" {
         return Err("Acceso restringido".into());
     }
+    let prepare = op == "message" && v["status"] == "Preparado";
     let result = state.lock().await.run(&op, v).await?;
+    #[cfg(windows)]
+    if prepare {
+        use std::os::windows::process::CommandExt;
+        if let Some(a) = result["data"]["message"].as_array().and_then(|items| {
+            items
+                .iter()
+                .find(|x| x["id"] == result["target"] && x["status"] == "Preparado")
+        }) {
+            let mut url = tauri::Url::parse("https://wa.me").map_err(err)?;
+            url.set_path(s(a, "phone"));
+            url.query_pairs_mut().append_pair("text", s(a, "body"));
+            std::process::Command::new("rundll32.exe")
+                .creation_flags(0x08000000)
+                .args(["url.dll,FileProtocolHandler", url.as_str()])
+                .spawn()
+                .map_err(err)?;
+        }
+    }
+    if op == "read" && result["user"]["id"].is_number() {
+        let app = window.app_handle().clone();
+        tauri::async_runtime::spawn(async move {
+            if communications::dispatch(app).await.is_err() {
+                eprintln!("No se pudo procesar la bandeja de comunicaciones");
+            }
+        });
+    }
     if op == "logout" || op == "restore" || op == "revoke_qr" || op == "issue_qr" {
         if let Some(chat) = window.get_webview_window("whatsapp") {
             let _ = chat.destroy();
@@ -1285,12 +1348,15 @@ mod tests {
         let id = g
             .run(
                 "member",
-                json!({"name":"M","doc":"123","photo":"data:image/png;base64,AA=="}),
+                json!({"name":"M","doc":"123","phone":"3000000000","photo":"data:image/png;base64,AA=="}),
             )
             .await
             .unwrap()["target"]
             .clone();
         g.run("issue_qr", json!({"member":id})).await.unwrap();
+        g.run("contact", json!({"member":id,"consent":true}))
+            .await
+            .unwrap();
         let file = g.backup(false).await.unwrap();
         g.run("revoke_qr", json!({"member":id})).await.unwrap();
         let new_dir = dir.join("empty");
@@ -1317,6 +1383,8 @@ mod tests {
             .unwrap();
         assert_eq!(recovered["restored"], true);
         let data = fresh.run("login", auth.clone()).await.unwrap();
+        assert_eq!(data["data"]["contact"][0]["consent"], false);
+        assert_eq!(data["data"]["message"][0]["status"], "Anulado");
         assert_eq!(data["data"]["member"][0]["id"], id);
         assert!(data["data"]["member"][0]["qr"].is_null());
         fresh.db.close().await.unwrap();

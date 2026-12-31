@@ -1,6 +1,6 @@
 # PowerGym · Estado de la versión piloto
 
-La aplicación está diseñada para una sede, un equipo Windows y una base SQLite local. Los 17 módulos del planteamiento inicial tienen interfaz y operaciones. La cobertura varía por módulo. Promociones aparece como sección adicional.
+La aplicación está diseñada para una sede, un equipo Windows y una base SQLite local. Los 17 módulos del planteamiento inicial tienen interfaz y operaciones. La cobertura varía por módulo. Promociones y Comunicaciones son secciones adicionales.
 
 ## Revisión de los módulos originales
 
@@ -16,12 +16,13 @@ La aplicación está diseñada para una sede, un equipo Windows y una base SQLit
 | Entrenadores | Ficha, especialidad, alumnos, agenda semanal de clases y sesiones individuales, detección de cruces y cancelación por fecha | La disponibilidad laboral es texto de referencia. No bloquea horas fuera del turno. |
 | Rutinas | Editor por día, ejercicios reordenables, series, repeticiones, carga, descansos, notas, versiones e impresión | Las rutinas anteriores en texto se consultan e imprimen sin conversión. |
 | Progreso físico | Ocho medidas opcionales, historial por alumno, gráfica y variación por medida. Acceso limitado por rol, permiso y asignación | La protección de los archivos y copias en disco sigue pendiente. |
-| Clases | Sesiones semanales, cupos, reservas, cancelación y lista de espera con promoción automática | Hasta 12 semanas por serie. Los cambios de cupo no envían mensajes externos. |
+| Clases | Sesiones semanales, cupos, reservas, cancelación y lista de espera con promoción automática | Hasta 12 semanas por serie. Las confirmaciones y cancelaciones dependen de las preferencias de contacto. |
 | Equipamiento | Compra, costo, ubicación, estado, registro de intervención, próxima fecha y alerta | Separar preventivos y reparaciones en categorías y programar revisiones repetitivas. |
 | Finanzas | Ventas netas, compras, costo de ventas, margen de productos, gastos, ingresos, flujo neto y utilidad estimada del mes | Depende de la calidad de los costos y gastos registrados. No incluye impuestos ni depreciación automática. |
 | Reportes | Ingresos por plan, asistencia, mapa de calor, inactividad, vencimientos, estimación de renovaciones y CSV | Ampliar períodos comparables y validar la estimación con histórico real. |
 | Usuarios y roles | Cuatro perfiles, permisos de acción por cuenta para recepción y entrenadores, cambio de contraseña, recuperación y restablecimiento administrativo | Los perfiles base son fijos. Las restricciones de acción mantienen la consulta del rol. |
 | Configuración | Aforo, plazos de avisos, temas, movimiento reducido, respaldos protegidos, verificación, rotación y restauración | Pendiente automatizar el destino externo y el traslado a otro equipo. |
+| Comunicaciones | Fase 11 con nueve reglas, plantillas editables, permisos de contacto, horarios, bandeja, historial y adaptador WhatsApp Cloud API | Validar con credenciales y plantillas aprobadas. Sin webhooks de entrega ni servicio con la aplicación cerrada. |
 | Auditoría | Actor, fecha, acción, eventos de seguridad y comparación de cambios por registro | Los valores reservados se ocultan y los registros antiguos no tienen comparación retroactiva. |
 
 ## Fases y decisiones abiertas
@@ -31,7 +32,7 @@ La aplicación está diseñada para una sede, un equipo Windows y una base SQLit
 3. **Área comercial.** La fase 7 cubre ventas, devoluciones, lotes, proveedores, cálculo de utilidad y reversiones de caja. Los documentos actuales son comprobantes internos.
 4. **Administración.** La fase 9 incorpora recuperación de cuentas, permisos y auditoría detallada. Los respaldos nuevos están cifrados para el perfil de Windows. La base activa y las copias antiguas siguen sin cifrado de archivo.
 5. **Deporte.** La fase 8 cubre la agenda, las rutinas semanales, el historial de mediciones y la vinculación de cuentas a fichas deportivas.
-6. **Funciones avanzadas.** Funciona sin internet. Hay carnés QR, detección de inactividad, recordatorios internos, mapa de calor y estimación estadística agregada. Faltan fidelización con puntos, recompensas y referidos, y gestión multisucursal. Los avisos externos requieren elegir un canal. La huella y el torniquete requieren conocer el hardware. Para varios equipos simultáneos queda diseñar el servicio central con PostgreSQL y la sincronización local.
+6. **Funciones avanzadas.** Funciona sin internet. Hay carnés QR, detección de inactividad, recordatorios internos, mapa de calor y estimación estadística agregada. Faltan fidelización con puntos, recompensas y referidos, y gestión multisucursal. Los avisos externos utilizan WhatsApp con revisión manual o integración de Meta. La huella y el torniquete requieren conocer el hardware. Para varios equipos simultáneos queda diseñar el servicio central con PostgreSQL y la sincronización local.
 
 ## Antes del uso comercial
 

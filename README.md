@@ -13,6 +13,23 @@ Versión piloto para un equipo con WebView2. Los montos se registran en pesos co
 7. Para abrir el punto de venta, crea los productos y registra sus unidades en Inventario. Consulta el flujo comercial más abajo.
 8. El administrador crea y deshabilita cuentas. Los entrenadores necesitan una ficha vinculada. El permiso de progreso físico se gestiona por cuenta.
 
+## Fase 11 · Comunicaciones
+
+En **Administración → Comunicaciones** el administrador puede revisar la bandeja, modificar nueve automatizaciones, gestionar contactos y consultar el historial. La recepción con permiso para editar miembros también puede registrar el consentimiento desde **Miembros → Ver perfil → Contacto**. El consentimiento se vincula al teléfono. Al cambiar de número se requiere autorización para el nuevo destino. Una restauración desactiva los permisos y devuelve las reglas automáticas a revisión.
+
+- **Avisos de servicio** incluyen bienvenida el día del alta, próxima renovación (desde tres días antes), vencimiento, saldo pendiente, reserva confirmada y cancelación de clase. La confirmación de reserva incluye la promoción desde la lista de espera. Los avisos de contrato se dirigen al titular.
+- **Avisos adicionales** requieren una segunda autorización. Incluyen cumpleaños si se registró la fecha de nacimiento, inactividad desde 14 días con plan vigente y retorno 7 días después del vencimiento. Los plazos se pueden cambiar en cada regla.
+- **Revisión** es el modo inicial. Antes de la apertura del chat se vuelven a validar el aviso y el contacto. Prepara el texto en WhatsApp, revisa el destinatario y confirma el envío en el chat. Pulsa **Ya lo envié** solo después de enviarlo. Omitir descarta el aviso para ese evento.
+- **Pausada** detiene la regla. Al reactivarla se revisan los avisos que siguen vigentes. Los avisos de fecha exacta requieren que PowerGym esté abierto ese día.
+- **Automática** procesa los mensajes pendientes dentro de la franja local de cada regla, por defecto de 08:00 a 20:00. La aplicación de Windows debe seguir abierta con sesión iniciada e internet. La actualización periódica se ejecuta cada minuto y solicita hasta 20 mensajes por ciclo. No hay servicio independiente con la aplicación cerrada.
+
+### Activar WhatsApp Business en Windows
+
+1. Configura en el entorno del proceso de PowerGym las variables `POWERGYM_WA_PHONE_ID` (identificador del número emisor) y `POWERGYM_WA_TOKEN` (credencial de acceso). No guardes el token en el repositorio. Reinicia PowerGym. El indicador comprueba que existan los valores, sin probar su validez con Meta.
+2. En **Automatizaciones**, abre una regla y selecciona **Automática**. Indica el nombre de la [plantilla aprobada en Meta](https://developers.facebook.com/docs/graph-api/reference/whats-app-business-hsm) y el idioma exacto. El adaptador usa WhatsApp Cloud API v25.0 y plantillas de cuerpo con parámetros posicionales de texto. Configura el texto local para que coincida con el aprobado, incluyendo las variables en el mismo orden. En modo automático Meta utiliza su propia plantilla.
+3. Revisa los pendientes antes de autorizar la regla, ya que también entrarán en la cola. Comienza con un teléfono de prueba autorizado. El estado **Aceptado por Meta** indica que la API devolvió un identificador. No acredita entrega ni lectura. No se han configurado webhooks.
+4. Si la respuesta es incierta, revisa primero en Meta. PowerGym no reenvía automáticamente una solicitud dudosa. Tras una interrupción, espera cinco minutos antes de recuperar un envío en proceso. El retiro de consentimiento anula los pendientes y no puede retirar una solicitud ya transmitida.
+
 ## Fase 10.1 · Control de acceso inteligente
 
 1. Inicia sesión con permisos de acceso. Concede permiso de cámara a PowerGym si Windows lo solicita. El indicador superior permite pausar y reanudar el lector. La pausa se mantiene durante la sesión. Al cerrar sesión se libera la cámara.
@@ -52,7 +69,7 @@ La cámara solo reconoce carnés de PowerGym. Los documentos se introducen por s
 
 Desde **Miembros → Ver perfil → Carné QR**, el administrador o recepción pueden generar, imprimir, reemplazar y revocar el código. Cada persona del grupo familiar tiene su propio carné. El QR contiene un identificador aleatorio que funciona con un lector configurado como teclado con Intro. El documento y la tarjeta siguen siendo válidos por separado. Trata el carné como personal, ya que una copia del código también puede identificar al miembro. Reemplázalo en caso de pérdida.
 
-En **Configuración → Editar configuración** se pueden cambiar los plazos de aviso, de 1 a 365 días. La campana abre el perfil de cada miembro que requiere seguimiento. Por defecto se incluyen hoy y los seis días siguientes para vencimientos, y 14 días desde la última entrada o el alta para inactividad. Los avisos se calculan mientras se usa la aplicación. No se contacta al miembro.
+En **Configuración → Editar configuración** se pueden cambiar los plazos de aviso, de 1 a 365 días. La campana abre el perfil de cada miembro que requiere seguimiento. Por defecto se incluyen hoy y los seis días siguientes para vencimientos, y 14 días desde la última entrada o el alta para inactividad. Los avisos se calculan mientras se usa la aplicación. Los avisos de la campana son independientes de las reglas de Comunicaciones.
 
 **Reportes** estima las renovaciones de los próximos 30 días. Se observan los contratos vencidos entre hace 97 y 8 días, contando como renovación el siguiente plan del titular que comienza hasta siete días después del vencimiento. Se excluyen cancelaciones y congelaciones. Con diez observaciones o más, se aplica la tasa histórica a los contratos pendientes y se suman las renovaciones ya programadas. Cada plan familiar cuenta una vez. Es una referencia agregada y puede variar mucho con pocos datos.
 
@@ -101,7 +118,7 @@ Los archivos `.pgbak` nuevos usan [DPAPI de Windows](https://learn.microsoft.com
 - `npm run tauri dev` abre la aplicación nativa y utiliza el directorio local de la aplicación.
 - `npm run dev` ofrece una vista temporal en localhost, puerto 5173, con el motor Rust en memoria. El proceso se comparte entre pestañas. No uses información real. Detén el servidor para reiniciar el entorno.
 - `npm test` prueba operaciones y restauración en Rust. Con una vista temporal recién iniciada y Chromium de Playwright instalado, `npm run check:ui` recorre el flujo de recepción, caja, inventario, ventas, agenda, rutinas, mediciones, permisos deportivos y quiosco. Los datos de prueba están aislados de la base nativa. Para mantener el QR simulado visible durante un minuto, ejecuta `$env:POWERGYM_LONG="1"` en PowerShell antes de `npm run check:ui`.
-- `npm run desktop` compila la interfaz y el ejecutable en `src-tauri/target/release/powergym.exe`. La copia de la raíz corresponde a la fase 10.1. El binario no está firmado.
+- `npm run desktop` compila la interfaz y el ejecutable en `src-tauri/target/release/powergym.exe`. La copia de la raíz corresponde a la fase 11. El binario no está firmado.
 
 ## Alcance pendiente
 

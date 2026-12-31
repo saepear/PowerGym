@@ -49,6 +49,47 @@ try {
   await click("Nuevo miembro");
   await shot("member");
   await submit({ name: "Miembro prueba", doc: "111", phone: "3000000000" });
+  await click("Contacto");
+  await page.locator("[name=consent]").check();
+  await click("Guardar preferencias");
+  await click("Comunicaciones");
+  await page.locator(".message-list button").first().waitFor();
+  await shot("communication");
+  await click("Automatizaciones");
+  if ((await page.locator(".rule-list .rule").count()) !== 9)
+    throw Error("Reglas incompletas");
+  await shot("automation");
+  await page
+    .locator(".rule-list .rule")
+    .filter({ hasText: "Bienvenida" })
+    .click();
+  await page
+    .locator("[name=body]")
+    .fill("¡Hola {nombre}! Bienvenido a PowerGym.");
+  await shot("template");
+  await click("Guardar automatización");
+  await page.getByRole("button", { name: /Bandeja ·/ }).click();
+  await page.locator(".message-list button").first().click();
+  await page
+    .getByText("¡Hola Miembro prueba! Bienvenido a PowerGym.", { exact: true })
+    .waitFor();
+  await page.evaluate(() => {
+    window.open = (url) => {
+      window.commChat = url;
+    };
+  });
+  await click("Preparar en WhatsApp");
+  await page.waitForFunction(() =>
+    window.commChat?.startsWith("https://wa.me/573000000000?text="),
+  );
+  await click("Ya lo envié");
+  await click("Historial");
+  await page
+    .locator(".message-list")
+    .getByText("Enviado manualmente", { exact: true })
+    .waitFor();
+  await click("Miembros");
+  await click("Ver perfil");
   await click("Carné QR");
   await click("Generar QR");
   async function readPass() {

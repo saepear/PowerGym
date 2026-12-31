@@ -147,6 +147,27 @@ impl Snapshot {
                 m["qr"] = json!(qr.get(&id));
                 data = m.to_string();
             }
+            // A snapshot can predate a consent withdrawal or an actual delivery.
+            if matches!(k.as_str(), "contact" | "message" | "comm_rule") {
+                let mut a: V = serde_json::from_str(&data).map_err(err)?;
+                match k.as_str() {
+                    "contact" => {
+                        a["consent"] = false.into();
+                        a["offers"] = false.into();
+                    }
+                    "comm_rule" => a["mode"] = "Revisión".into(),
+                    "message"
+                        if matches!(
+                            s(&a, "status"),
+                            "Pendiente" | "Preparado" | "Error" | "En proceso" | "Por verificar"
+                        ) =>
+                    {
+                        a["status"] = "Anulado".into()
+                    }
+                    _ => (),
+                }
+                data = a.to_string();
+            }
             if fresh && k == "user" {
                 let mut u: V = serde_json::from_str(&data).map_err(err)?;
                 u.as_object_mut().unwrap().remove("recovery");

@@ -1,3 +1,4 @@
+import { Communications, Contact, Rule, Message } from "./Communications";
 import { useReader } from "./scanner";
 import {
   feedback,
@@ -79,6 +80,7 @@ const pages: Record<string, [string, I.LucideIcon, string]> = {
   routine: ["Rutinas", I.Dumbbell, "Área deportiva"],
   progress: ["Progreso físico", I.Activity, "Área deportiva"],
   class: ["Clases", I.CalendarDays, "Área deportiva"],
+  communications: ["Comunicaciones", I.MessagesSquare, "Administración"],
   finance: ["Finanzas", I.ChartNoAxesCombined, "Administración"],
   report: ["Reportes", I.ChartPie, "Administración"],
   user: ["Usuarios y roles", I.ShieldCheck, "Administración"],
@@ -987,7 +989,15 @@ function App() {
         );
       else if (op === "issue_qr" || op === "revoke_qr")
         show("card", { id: v.member });
-      else if (op === "routine") {
+      else if (op === "message" && v.status === "Preparado") {
+        const a = res.data.message.find((m: Row) => m.id === v.id);
+        if (!native && a?.status === "Preparado")
+          window.open(
+            "https://wa.me/" + a.phone + "?text=" + encodeURIComponent(a.body),
+            "_blank",
+            "noopener,noreferrer",
+          );
+      } else if (op === "routine") {
         show(
           "workout",
           res.data.routine.find((x: Row) => x.id === res.target),
@@ -2169,6 +2179,10 @@ function App() {
           </>
         );
       }
+      case "communications":
+        return admin ? (
+          <Communications info={snap.comm} list={list} show={show} />
+        ) : null;
       case "settings":
         return (
           <>
@@ -2252,6 +2266,12 @@ function App() {
           </div>
           {desk && (
             <div className="flex gap-2">
+              {can(user, "member") && (
+                <button className="btn" onClick={() => show("contact", m)}>
+                  <I.MessageCircle />
+                  Contacto
+                </button>
+              )}
               {btn("card", "Carné QR", { id: m.id }, false, I.QrCode)}
               {btn("member", "Editar", m)}
             </div>
@@ -2428,6 +2448,19 @@ function App() {
     );
   }
   function dialog() {
+    if (modal === "contact")
+      return (
+        <Contact
+          member={item}
+          pref={list("contact").find((x) => x.member === item.id)}
+          run={run}
+          busy={busy}
+        />
+      );
+    if (modal === "comm_rule")
+      return <Rule item={item} info={snap.comm} run={run} busy={busy} />;
+    if (modal === "message")
+      return <Message item={get("message", item.id)} run={run} busy={busy} />;
     if (modal === "gate" && admin)
       return <GateForm cfg={cfg} run={run} busy={busy} close={dismiss} />;
     if (modal === "reader")
@@ -2737,6 +2770,9 @@ function App() {
   }
   const ModalIcon = modalIcons[modal] || pages[page][1];
   const title: Row = {
+    contact: "Preferencias de contacto",
+    comm_rule: "Editar automatización",
+    message: "Detalle de comunicación",
     gate: "Control de acceso",
     reader: "Lector de acceso",
     unlock: "Salir del quiosco",
